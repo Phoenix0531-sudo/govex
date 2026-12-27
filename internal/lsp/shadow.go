@@ -95,6 +95,7 @@ func buildShadowGoWithMod(goxText string, mf *modfile.ModFile) shadowDoc {
 	inHTMLReturn := false
 	htmlParenDepth := 0
 	htmlExprBraceDepth := 0
+	htmlExprInRaw := false
 	inGoBlock := false
 	goBlockParenDepth := 0
 	goJSXTagKind := 0
@@ -222,7 +223,17 @@ func buildShadowGoWithMod(goxText string, mf *modfile.ModFile) shadowDoc {
 			}
 
 			if htmlExprBraceDepth > 0 {
-				htmlExprBraceDepth += countBraceDelta(line)
+				wasInRaw := htmlExprInRaw
+				delta := countBraceDeltaRaw(line, &htmlExprInRaw)
+				if wasInRaw {
+					htmlExprBraceDepth += delta
+					if htmlExprBraceDepth <= 0 {
+						htmlExprBraceDepth = 0
+					}
+					out[i] = ""
+					continue
+				}
+				htmlExprBraceDepth += delta
 				if htmlExprBraceDepth <= 0 {
 					htmlExprBraceDepth = 0
 					out[i] = stripLastOuterJSXBrace(line)
@@ -236,12 +247,19 @@ func buildShadowGoWithMod(goxText string, mf *modfile.ModFile) shadowDoc {
 			if htmlParenDepth <= 0 {
 				inHTMLReturn = false
 				htmlExprBraceDepth = 0
+				htmlExprInRaw = false
 				out[i] = "}"
 				continue
 			}
 
-			if delta := countBraceDelta(line); delta > 0 {
+			rawState := false
+			if delta := countBraceDeltaRaw(line, &rawState); delta > 0 {
 				htmlExprBraceDepth = delta
+				htmlExprInRaw = rawState
+				if htmlExprInRaw {
+					out[i] = extractGoExprStatements(line)
+					continue
+				}
 				if arrowLine, ok := rewriteMultilineArrowStart(line); ok {
 					out[i] = arrowLine
 					continue
@@ -581,6 +599,45 @@ func countBraceDelta(s string) int {
 		} else if ch == '}' {
 			delta--
 		}
+	}
+	return delta
+}
+
+// countBraceDeltaRaw counts { and } outside comments and string literals,
+// carrying raw backtick string state across lines.
+func countBraceDeltaRaw(s string, inRaw *bool) int {
+	delta := 0
+	inStr := byte(0)
+	if inRaw != nil && *inRaw {
+		inStr = '`'
+	}
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if inStr != 0 {
+			if ch == '\\' && inStr != '`' {
+				i++
+				continue
+			}
+			if ch == inStr {
+				inStr = 0
+			}
+			continue
+		}
+		if ch == '/' && i+1 < len(s) && s[i+1] == '/' {
+			break
+		}
+		if ch == '"' || ch == '\'' || ch == '`' {
+			inStr = ch
+			continue
+		}
+		if ch == '{' {
+			delta++
+		} else if ch == '}' {
+			delta--
+		}
+	}
+	if inRaw != nil {
+		*inRaw = inStr == '`'
 	}
 	return delta
 }
