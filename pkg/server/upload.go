@@ -1,18 +1,41 @@
 package server
 
 import (
+	"bufio"
 	"encoding/json"
 	"io"
 	"log"
 	"net/http"
 	"os"
-	"path/filepath"
+	"path"
 	"strings"
+	"unicode"
 
 	goxrt "github.com/govex-go/govex/pkg/runtime"
 )
 
 const defaultMaxUploadBytes = 32 << 20 // 32 MiB
+
+// normalizeUploadName strips control characters and both kinds of path
+// separators, regardless of the server's operating system. An empty result
+// means that the supplied name has no usable basename.
+func normalizeUploadName(name string) string {
+	name = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, name)
+	name = path.Base(strings.ReplaceAll(name, `\`, "/"))
+	// Windows drive-relative names can have no slash (for example C:file).
+	if len(name) >= 2 && name[1] == ':' && ((name[0] >= 'A' && name[0] <= 'Z') || (name[0] >= 'a' && name[0] <= 'z')) {
+		name = name[2:]
+	}
+	if name == "/" || strings.TrimRight(name, ". ") == "" {
+		return ""
+	}
+	return name
+}
 
 func (a *App) handleUpload(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -91,6 +114,26 @@ func (a *App) handleUpload(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
+		fn = normalizeUploadName(fn)
+		if fn == "" {
+			_ = part.Close()
+			cleanupAll()
+			http.Error(w, "invalid upload filename", http.StatusBadRequest)
+			return
+		}
+		// Sniff at most 512 bytes without consuming them from the stream.
+		// Peek permits shorter files and preserves the original upload body.
+		reader := bufio.NewReaderSize(part, 512)
+		prefix, peekErr := reader.Peek(512)
+		if peekErr != nil && peekErr != io.EOF {
+			_ = part.Close()
+			cleanupAll()
+			log.Printf("gox: upload rejected (sid=%q, limit=%d): %v", sid, maxBytes, peekErr)
+			http.Error(w, "upload failed or exceeds size limit", http.StatusRequestEntityTooLarge)
+			return
+		}
+		sniffedMIME := http.DetectContentType(prefix)
+
 		tmp, err := os.CreateTemp("", "gox-upload-*")
 		if err != nil {
 			_ = part.Close()
@@ -98,7 +141,7 @@ func (a *App) handleUpload(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "unable to stage upload", http.StatusInternalServerError)
 			return
 		}
-		written, copyErr := io.Copy(tmp, part)
+		written, copyErr := io.Copy(tmp, reader)
 		closeErr := tmp.Close()
 		_ = part.Close()
 		if copyErr != nil || closeErr != nil {
@@ -113,10 +156,11 @@ func (a *App) handleUpload(w http.ResponseWriter, r *http.Request) {
 			mimeType = "application/octet-stream"
 		}
 		files = append(files, goxrt.UploadFile{
-			Name:     filepath.Base(fn),
-			Size:     written,
-			MIME:     mimeType,
-			TempPath: tmp.Name(),
+			Name:        fn,
+			Size:        written,
+			MIME:        mimeType,
+			SniffedMIME: sniffedMIME,
+			TempPath:    tmp.Name(),
 		})
 	}
 	defer cleanupAll()

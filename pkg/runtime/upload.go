@@ -10,10 +10,14 @@ import (
 // UploadFile represents a file uploaded via `onUpload={...}` or `onDropFiles={...}`.
 // TempPath is automatically removed after the handler returns unless moved via SaveTo.
 type UploadFile struct {
-	Name     string
-	Size     int64
-	MIME     string
-	TempPath string
+	Name string
+	Size int64
+	// MIME is the client-declared media type (untrusted).
+	MIME string
+	// SniffedMIME is the best-effort media type detected from the file's first
+	// 512 bytes. It is independent of MIME, but not a full file validation.
+	SniffedMIME string
+	TempPath    string
 }
 
 // Open opens the temporary uploaded file for streaming reads.
