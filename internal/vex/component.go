@@ -110,7 +110,7 @@ func (c *compiler) emitComponent(comp *parser.Component) error {
 	// Component wrapper struct implementing goxrt.Component
 	fmt.Fprintf(&c.buf, "type %s struct {\n", structName)
 	c.buf.WriteString("\tCtx    *goxrt.Context\n")
-	c.buf.WriteString("\trender func(w io.Writer) error\n")
+	c.buf.WriteString("\trender func(__w io.Writer) error\n")
 	if hasChildrenParam {
 		c.buf.WriteString("\tsetChildren func(goxrt.Children)\n")
 	}
@@ -272,7 +272,7 @@ func (c *compiler) emitComponent(comp *parser.Component) error {
 	}
 
 	// Emit main render closure
-	c.buf.WriteString("\tcomp.render = func(w io.Writer) error {\n")
+	c.buf.WriteString("\tcomp.render = func(__w io.Writer) error {\n")
 	for _, fl := range comp.Flows {
 		c.beginLine(&c.buf, fl.Line, fl.Line+strings.Count(fl.Expr, "\n"))
 		if fl.Derived {
@@ -550,7 +550,7 @@ func (c *compiler) rewriteGoLogic(logic string, comp *parser.Component) (string,
 			continue
 		}
 		var erBuf bytes.Buffer
-		erBuf.WriteString("comp.render = func(w io.Writer) error {\n")
+		erBuf.WriteString("comp.render = func(__w io.Writer) error {\n")
 		if err := c.emitView(&erBuf, er.View); err != nil {
 			return "", err
 		}

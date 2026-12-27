@@ -20,14 +20,14 @@ func (c *compiler) emitView(w *bytes.Buffer, node parser.Node) error {
 	case *parser.ElementNode:
 		return c.emitElement(w, n)
 	case *parser.TextNode:
-		fmt.Fprintf(w, "\t\tif _, err := io.WriteString(w, %q); err != nil { return err }\n", n.Text)
+		fmt.Fprintf(w, "\t\tif _, err := io.WriteString(__w, %q); err != nil { return err }\n", n.Text)
 		return nil
 	case *parser.ExprNode:
 		expr := translateExpr(n.Expr)
 		trimmedExpr := strings.TrimSpace(expr)
 		if c.childrenParams[trimmedExpr] {
 			c.beginLine(w, n.Line, n.Line+strings.Count(n.Expr, "\n"))
-			fmt.Fprintf(w, "\t\tif err := goxrt.RenderChildren(w, %s); err != nil { return err }\n", expr)
+			fmt.Fprintf(w, "\t\tif err := goxrt.RenderChildren(__w, %s); err != nil { return err }\n", expr)
 			c.endLine(w, n.Line)
 			return nil
 		}
@@ -42,7 +42,7 @@ func (c *compiler) emitView(w *bytes.Buffer, node parser.Node) error {
 			}
 		}
 		c.beginLine(w, n.Line, n.Line+strings.Count(n.Expr, "\n"))
-		fmt.Fprintf(w, "\t\tif err := goxrt.WriteEscaped(w, %s); err != nil { return err }\n", expr)
+		fmt.Fprintf(w, "\t\tif err := goxrt.WriteEscaped(__w, %s); err != nil { return err }\n", expr)
 		c.endLine(w, n.Line)
 		return nil
 	case *parser.GoBlockNode:
@@ -147,13 +147,13 @@ func (c *compiler) emitHTMLElement(w *bytes.Buffer, el *parser.ElementNode, comp
 		return c.emitChildComponent(w, el)
 	}
 
-	fmt.Fprintf(w, "\t\tif _, err := io.WriteString(w, %q); err != nil { return err }\n", "<"+el.Tag)
+	fmt.Fprintf(w, "\t\tif _, err := io.WriteString(__w, %q); err != nil { return err }\n", "<"+el.Tag)
 	if componentRoot {
 		rootExpr := "ctx.EffectRoot()"
 		if effectRootAlways {
 			rootExpr = "ctx.EffectScope()"
 		}
-		w.WriteString("\t\tif __root := " + rootExpr + "; __root != \"\" { if err := goxrt.WriteAttr(w, \"data-gox-effect-root\", __root); err != nil { return err } }\n")
+		w.WriteString("\t\tif __root := " + rootExpr + "; __root != \"\" { if err := goxrt.WriteAttr(__w, \"data-gox-effect-root\", __root); err != nil { return err } }\n")
 	}
 
 	if len(c.flowActions) > 0 && len(el.Children) == 1 {
@@ -214,7 +214,7 @@ func (c *compiler) emitHTMLElement(w *bytes.Buffer, el *parser.ElementNode, comp
 			}
 		}
 		c.beginLine(w, startLine, endLine, spans...)
-		fmt.Fprintf(w, "\t\tif err := goxrt.WriteClassAndStyle(w, ctx, %s, %s); err != nil { return err }\n", classExpr, styleExpr)
+		fmt.Fprintf(w, "\t\tif err := goxrt.WriteClassAndStyle(__w, ctx, %s, %s); err != nil { return err }\n", classExpr, styleExpr)
 		c.endLine(w, startLine)
 	} else {
 		prevInTextarea := c.inTextareaBind
@@ -229,18 +229,18 @@ func (c *compiler) emitHTMLElement(w *bytes.Buffer, el *parser.ElementNode, comp
 	}
 
 	if el.SelfClosing && isHTMLVoidElement(el.Tag) {
-		w.WriteString("\t\tif _, err := io.WriteString(w, \" />\"); err != nil { return err }\n")
+		w.WriteString("\t\tif _, err := io.WriteString(__w, \" />\"); err != nil { return err }\n")
 		return nil
 	}
 
-	w.WriteString("\t\tif _, err := io.WriteString(w, \">\"); err != nil { return err }\n")
+	w.WriteString("\t\tif _, err := io.WriteString(__w, \">\"); err != nil { return err }\n")
 	if strings.EqualFold(el.Tag, "textarea") && len(el.Children) == 0 {
 		for _, attr := range el.Attrs {
 			if attr.Kind == parser.AttrExpr {
 				if isBind, _, _, err := parseBindAttr(attr.Name); isBind && err == nil {
 					varName := strings.TrimSpace(attr.Value)
 					if !c.boolStates[varName] {
-						fmt.Fprintf(w, "\t\tif err := goxrt.WriteEscaped(w, %s); err != nil { return err }\n", varName)
+						fmt.Fprintf(w, "\t\tif err := goxrt.WriteEscaped(__w, %s); err != nil { return err }\n", varName)
 					}
 					break
 				}
@@ -252,7 +252,7 @@ func (c *compiler) emitHTMLElement(w *bytes.Buffer, el *parser.ElementNode, comp
 			return err
 		}
 	}
-	fmt.Fprintf(w, "\t\tif _, err := io.WriteString(w, %q); err != nil { return err }\n", "</"+el.Tag+">")
+	fmt.Fprintf(w, "\t\tif _, err := io.WriteString(__w, %q); err != nil { return err }\n", "</"+el.Tag+">")
 	return nil
 }
 
@@ -293,7 +293,7 @@ func (c *compiler) emitChildComponent(w *bytes.Buffer, el *parser.ElementNode) e
 		if el.Tag == c.routerImportAlias+".Outlet" {
 			c.usesRouter = true
 			c.beginLine(w, el.Line, el.Line)
-			fmt.Fprintf(w, "\t\tif err := %s.NewOutlet(ctx).Render(w); err != nil { return err }\n", c.routerPkg())
+			fmt.Fprintf(w, "\t\tif err := %s.NewOutlet(ctx).Render(__w); err != nil { return err }\n", c.routerPkg())
 			c.endLine(w, el.Line)
 			return nil
 		}
@@ -363,7 +363,7 @@ func (c *compiler) emitChildComponent(w *bytes.Buffer, el *parser.ElementNode) e
 			}
 			c.usesIO = true
 			var childBuf bytes.Buffer
-			childBuf.WriteString("func(w io.Writer) error {\n")
+			childBuf.WriteString("func(__w io.Writer) error {\n")
 			for _, ch := range el.Children {
 				if err := c.emitView(&childBuf, ch); err != nil {
 					return err
@@ -527,13 +527,13 @@ func (c *compiler) emitChildComponent(w *bytes.Buffer, el *parser.ElementNode) e
 		sigExpr := "goxrt.PropsSig(" + strings.Join(sigArgs, ", ") + ")"
 		c.beginLine(w, el.Line, maxLine, spans...)
 		if hasChildrenSlot {
-			fmt.Fprintf(w, "\t\tif err := ctx.RenderChildWithChildren(w, %s, %s, %s, func() goxrt.Component { return %s(%s) }); err != nil { return err }\n",
+			fmt.Fprintf(w, "\t\tif err := ctx.RenderChildWithChildren(__w, %s, %s, %s, func() goxrt.Component { return %s(%s) }); err != nil { return err }\n",
 				keyExpr, sigExpr, childrenArg, ctor, strings.Join(allArgs, ", "))
 			c.endLine(w, el.Line)
 			return nil
 		}
 		if onServer {
-			fmt.Fprintf(w, "\t\tif err := ctx.RenderChildOnServer(w, %s, %s, func() goxrt.Component { return %s(%s) }); err != nil { return err }\n",
+			fmt.Fprintf(w, "\t\tif err := ctx.RenderChildOnServer(__w, %s, %s, func() goxrt.Component { return %s(%s) }); err != nil { return err }\n",
 				keyExpr, sigExpr, ctor, strings.Join(allArgs, ", "))
 			c.endLine(w, el.Line)
 			return nil
@@ -541,12 +541,12 @@ func (c *compiler) emitChildComponent(w *bytes.Buffer, el *parser.ElementNode) e
 		if len(allArgs) > 1 {
 			// The values go to the browser too, for a component that runs there. Like the
 			// signature, they are evaluated again.
-			fmt.Fprintf(w, "\t\tif err := ctx.RenderChildProps(w, %s, %s, func() (goxrt.Component, []any) { return %s(%s), []any{%s} }); err != nil { return err }\n",
+			fmt.Fprintf(w, "\t\tif err := ctx.RenderChildProps(__w, %s, %s, func() (goxrt.Component, []any) { return %s(%s), []any{%s} }); err != nil { return err }\n",
 				keyExpr, sigExpr, ctor, strings.Join(allArgs, ", "), strings.Join(allArgs[1:], ", "))
 			c.endLine(w, el.Line)
 			return nil
 		}
-		fmt.Fprintf(w, "\t\tif err := ctx.RenderChild(w, %s, %s, func() goxrt.Component { return %s(%s) }); err != nil { return err }\n",
+		fmt.Fprintf(w, "\t\tif err := ctx.RenderChild(__w, %s, %s, func() goxrt.Component { return %s(%s) }); err != nil { return err }\n",
 			keyExpr, sigExpr, ctor, strings.Join(allArgs, ", "))
 		c.endLine(w, el.Line)
 		return nil
@@ -563,20 +563,20 @@ func (c *compiler) emitChildComponent(w *bytes.Buffer, el *parser.ElementNode) e
 		}
 	}
 
-	fmt.Fprintf(w, "\t\tif _, err := io.WriteString(w, %q); err != nil { return err }\n", fmt.Sprintf(`<div data-gox-component=%q`, el.Tag))
+	fmt.Fprintf(w, "\t\tif _, err := io.WriteString(__w, %q); err != nil { return err }\n", fmt.Sprintf(`<div data-gox-component=%q`, el.Tag))
 	for _, attr := range el.Attrs {
 		if err := c.emitAttr(w, attr); err != nil {
 			return err
 		}
 	}
-	w.WriteString("\t\tif _, err := io.WriteString(w, \">\"); err != nil { return err }\n")
+	w.WriteString("\t\tif _, err := io.WriteString(__w, \">\"); err != nil { return err }\n")
 	if strings.EqualFold(el.Tag, "textarea") && len(el.Children) == 0 {
 		for _, attr := range el.Attrs {
 			if attr.Kind == parser.AttrExpr {
 				if isBind, _, _, err := parseBindAttr(attr.Name); isBind && err == nil {
 					varName := strings.TrimSpace(attr.Value)
 					if !c.boolStates[varName] {
-						fmt.Fprintf(w, "\t\tif err := goxrt.WriteEscaped(w, %s); err != nil { return err }\n", varName)
+						fmt.Fprintf(w, "\t\tif err := goxrt.WriteEscaped(__w, %s); err != nil { return err }\n", varName)
 					}
 					break
 				}
@@ -588,33 +588,33 @@ func (c *compiler) emitChildComponent(w *bytes.Buffer, el *parser.ElementNode) e
 			return err
 		}
 	}
-	w.WriteString("\t\tif _, err := io.WriteString(w, \"</div>\"); err != nil { return err }\n")
+	w.WriteString("\t\tif _, err := io.WriteString(__w, \"</div>\"); err != nil { return err }\n")
 	return nil
 }
 
 func (c *compiler) emitAttr(w *bytes.Buffer, attr parser.Attr) error {
 	switch attr.Kind {
 	case parser.AttrBool:
-		fmt.Fprintf(w, "\t\tif _, err := io.WriteString(w, %q); err != nil { return err }\n", " "+attr.Name)
+		fmt.Fprintf(w, "\t\tif _, err := io.WriteString(__w, %q); err != nil { return err }\n", " "+attr.Name)
 		return nil
 
 	case parser.AttrString:
 		if strings.EqualFold(attr.Name, "upload:to") {
-			fmt.Fprintf(w, "\t\tif err := goxrt.WriteAttr(w, \"data-gox-upload-to\", %q); err != nil { return err }\n", attr.Value)
+			fmt.Fprintf(w, "\t\tif err := goxrt.WriteAttr(__w, \"data-gox-upload-to\", %q); err != nil { return err }\n", attr.Value)
 			return nil
 		}
 		// Preserve explicit empty ARIA literals; WriteAttr omits empty expressions.
 		if attr.Value == "" && strings.HasPrefix(strings.ToLower(attr.Name), "aria-") {
-			fmt.Fprintf(w, "\t\tif _, err := io.WriteString(w, %q); err != nil { return err }\n", " "+attr.Name+`=""`)
+			fmt.Fprintf(w, "\t\tif _, err := io.WriteString(__w, %q); err != nil { return err }\n", " "+attr.Name+`=""`)
 			return nil
 		}
-		fmt.Fprintf(w, "\t\tif err := goxrt.WriteAttr(w, %q, %q); err != nil { return err }\n", attr.Name, attr.Value)
+		fmt.Fprintf(w, "\t\tif err := goxrt.WriteAttr(__w, %q, %q); err != nil { return err }\n", attr.Name, attr.Value)
 		return nil
 
 	case parser.AttrJS:
 		// Client-only event: e.g. onClick={@js(window.scrollTo(0, 0))} -> data-gox-js-click="window.scrollTo(0, 0)"
 		eventName := strings.ToLower(strings.TrimPrefix(attr.Name, "on"))
-		fmt.Fprintf(w, "\t\tif err := goxrt.WriteAttr(w, %q, %q); err != nil { return err }\n", "data-gox-js-"+eventName, attr.Value)
+		fmt.Fprintf(w, "\t\tif err := goxrt.WriteAttr(__w, %q, %q); err != nil { return err }\n", "data-gox-js-"+eventName, attr.Value)
 		return nil
 
 	case parser.AttrExpr:
@@ -636,14 +636,14 @@ func (c *compiler) emitAttr(w *bytes.Buffer, attr parser.Attr) error {
 				// @go(if ...) has no active binder and crafted binds/recover payloads cannot set it.
 				fmt.Fprintf(w, "\t\tctx.RegisterBinder(%q, %s)\n", varName, c.binderSetter(varName))
 			}
-			fmt.Fprintf(w, "\t\tif err := goxrt.WriteAttr(w, \"data-gox-bind\", ctx.BindKey(%q)); err != nil { return err }\n", varName)
+			fmt.Fprintf(w, "\t\tif err := goxrt.WriteAttr(__w, \"data-gox-bind\", ctx.BindKey(%q)); err != nil { return err }\n", varName)
 			if isLive {
-				fmt.Fprintf(w, "\t\tif err := goxrt.WriteAttr(w, \"data-gox-live\", %q); err != nil { return err }\n", strconv.Itoa(debounceMs))
+				fmt.Fprintf(w, "\t\tif err := goxrt.WriteAttr(__w, \"data-gox-live\", %q); err != nil { return err }\n", strconv.Itoa(debounceMs))
 			}
 			if c.boolStates[varName] {
-				fmt.Fprintf(w, "\t\tif %s { if _, err := io.WriteString(w, \" checked\"); err != nil { return err } }\n", varName)
+				fmt.Fprintf(w, "\t\tif %s { if _, err := io.WriteString(__w, \" checked\"); err != nil { return err } }\n", varName)
 			} else if !c.inTextareaBind {
-				fmt.Fprintf(w, "\t\tif err := goxrt.WriteAttr(w, \"value\", %s); err != nil { return err }\n", varName)
+				fmt.Fprintf(w, "\t\tif err := goxrt.WriteAttr(__w, \"value\", %s); err != nil { return err }\n", varName)
 			}
 			c.endLine(w, attr.Line)
 			return nil
@@ -652,7 +652,7 @@ func (c *compiler) emitAttr(w *bytes.Buffer, attr parser.Attr) error {
 		if strings.EqualFold(attr.Name, "upload:to") {
 			expr := translateExpr(attr.Value)
 			c.beginLine(w, attr.Line, attr.Line)
-			fmt.Fprintf(w, "\t\tif err := goxrt.WriteAttr(w, \"data-gox-upload-to\", %s); err != nil { return err }\n", expr)
+			fmt.Fprintf(w, "\t\tif err := goxrt.WriteAttr(__w, \"data-gox-upload-to\", %s); err != nil { return err }\n", expr)
 			c.endLine(w, attr.Line)
 			return nil
 		}
@@ -660,7 +660,7 @@ func (c *compiler) emitAttr(w *bytes.Buffer, attr parser.Attr) error {
 		if strings.EqualFold(attr.Name, "upload:maxSize") {
 			expr := translateExpr(attr.Value)
 			c.beginLine(w, attr.Line, attr.Line)
-			fmt.Fprintf(w, "\t\tif err := goxrt.WriteAttr(w, \"data-gox-upload-max-bytes\", %s); err != nil { return err }\n", expr)
+			fmt.Fprintf(w, "\t\tif err := goxrt.WriteAttr(__w, \"data-gox-upload-max-bytes\", %s); err != nil { return err }\n", expr)
 			c.endLine(w, attr.Line)
 			return nil
 		}
@@ -727,7 +727,7 @@ func (c *compiler) emitAttr(w *bytes.Buffer, attr parser.Attr) error {
 			} else {
 				fmt.Fprintf(w, "\t\tctx.RegisterHandler(__evtID_%d, func(_ []any) { %s })\n", c.evtCounter, raw)
 			}
-			fmt.Fprintf(w, "\t\tif err := goxrt.WriteAttr(w, \"data-gox-on-upload-progress\", __evtID_%d); err != nil { return err }\n", c.evtCounter)
+			fmt.Fprintf(w, "\t\tif err := goxrt.WriteAttr(__w, \"data-gox-on-upload-progress\", __evtID_%d); err != nil { return err }\n", c.evtCounter)
 			c.endLine(w, attr.Line)
 			return nil
 		}
@@ -757,7 +757,7 @@ func (c *compiler) emitAttr(w *bytes.Buffer, attr parser.Attr) error {
 			if isErr {
 				attrOut = "data-gox-on-upload-error"
 			}
-			fmt.Fprintf(w, "\t\tif err := goxrt.WriteAttr(w, %q, __evtID_%d); err != nil { return err }\n", attrOut, c.evtCounter)
+			fmt.Fprintf(w, "\t\tif err := goxrt.WriteAttr(__w, %q, __evtID_%d); err != nil { return err }\n", attrOut, c.evtCounter)
 			c.endLine(w, attr.Line)
 			return nil
 		}
@@ -778,7 +778,7 @@ func (c *compiler) emitAttr(w *bytes.Buffer, attr parser.Attr) error {
 				fmt.Fprintf(w, "\t\tctx.RegisterUploadHandler(__evtID_%d, func(_ []goxrt.UploadFile) { %s })\n",
 					c.evtCounter, handlerCall)
 			}
-			fmt.Fprintf(w, "\t\tif err := goxrt.WriteAttr(w, %q, __evtID_%d); err != nil { return err }\n", "data-gox-on-"+eventName, c.evtCounter)
+			fmt.Fprintf(w, "\t\tif err := goxrt.WriteAttr(__w, %q, __evtID_%d); err != nil { return err }\n", "data-gox-on-"+eventName, c.evtCounter)
 			c.endLine(w, attr.Line)
 			return nil
 		}
@@ -807,7 +807,7 @@ func (c *compiler) emitAttr(w *bytes.Buffer, attr parser.Attr) error {
 					fmt.Fprintf(w, "\t\tctx.RegisterHandler(__evtID_%d, func(_ []any) { %s })\n", c.evtCounter, handlerCall)
 				}
 			}
-			fmt.Fprintf(w, "\t\tif err := goxrt.WriteAttr(w, %q, __evtID_%d); err != nil { return err }\n", "data-gox-on-"+eventName, c.evtCounter)
+			fmt.Fprintf(w, "\t\tif err := goxrt.WriteAttr(__w, %q, __evtID_%d); err != nil { return err }\n", "data-gox-on-"+eventName, c.evtCounter)
 			c.endLine(w, attr.Line)
 			return nil
 		}
@@ -815,7 +815,7 @@ func (c *compiler) emitAttr(w *bytes.Buffer, attr parser.Attr) error {
 		// Regular dynamic attribute: e.g. class={item.Done ? "done" : ""}
 		expr := translateExpr(attr.Value)
 		c.beginLine(w, attr.Line, attr.Line+strings.Count(attr.Value, "\n"))
-		fmt.Fprintf(w, "\t\tif err := goxrt.WriteAttr(w, %q, %s); err != nil { return err }\n", attr.Name, expr)
+		fmt.Fprintf(w, "\t\tif err := goxrt.WriteAttr(__w, %q, %s); err != nil { return err }\n", attr.Name, expr)
 		c.endLine(w, attr.Line)
 		return nil
 	}

@@ -33,7 +33,7 @@ export component Uploader() {
 		`data-gox-on-dropfiles`,
 		`ctx.RegisterUploadHandler(__evtID_2, func(files []goxrt.UploadFile) { handleFiles(files) })`,
 		`data-gox-on-upload`,
-		`goxrt.WriteAttr(w, "data-gox-upload-to", "/upload")`,
+		`goxrt.WriteAttr(__w, "data-gox-upload-to", "/upload")`,
 		`data-gox-on-upload-done`,
 		`data-gox-upload-max-bytes`,
 		`data-gox-on-upload-error`,
