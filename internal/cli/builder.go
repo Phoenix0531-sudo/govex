@@ -273,8 +273,10 @@ func (b *Builder) CompileGox() (compiled int, skipped int, elapsed time.Duration
 		src.output = output
 		src.lineMap = lineMap
 		t.opts.SourceFile = t.path
-		for _, w := range vex.Lint(src.file, t.opts) {
-			results[i].warnings = append(results[i].warnings, w.Format())
+		if !isExternalGoxFile(b.ProjectDir, t.path) {
+			for _, w := range vex.Lint(src.file, t.opts) {
+				results[i].warnings = append(results[i].warnings, w.Format())
+			}
 		}
 	})
 
@@ -369,8 +371,10 @@ func (b *Builder) Check() (int, error) {
 			results[i].err = fmt.Errorf("vex compile %s: %w", t.path, err)
 			return
 		}
-		for _, w := range diag.FilterIgnored(vex.Lint(file, opts), text) {
-			results[i].warnings = append(results[i].warnings, w.Format())
+		if !isExternalGoxFile(b.ProjectDir, t.path) {
+			for _, w := range diag.FilterIgnored(vex.Lint(file, opts), text) {
+				results[i].warnings = append(results[i].warnings, w.Format())
+			}
 		}
 		results[i].ok = true
 	})
@@ -659,4 +663,18 @@ func (b *Builder) syncStaticAssets(srcDir string) (bool, error) {
 		return false, walkErr
 	}
 	return fileCount > 0, nil
+}
+
+// isExternalGoxFile reports whether path is outside projectDir or inside its
+// .gox/ directory (installed packages / generated files).
+func isExternalGoxFile(projectDir, path string) bool {
+	if projectDir == "" || path == "" {
+		return false
+	}
+	rel, err := filepath.Rel(projectDir, path)
+	if err != nil {
+		return true
+	}
+	slash := filepath.ToSlash(rel)
+	return strings.HasPrefix(slash, "..") || strings.HasPrefix(slash, ".gox/")
 }
