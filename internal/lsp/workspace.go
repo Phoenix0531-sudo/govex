@@ -14,51 +14,17 @@ import (
 	"github.com/govex-go/govex/internal/parser"
 )
 
-func modulesInDir(dir string) []completionItem {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
+func moduleChoicesInDir(dir string) ([]completionItem, bool) {
+	idx := getDirIndex(dir)
+	var modules []completionItem
+	if idx != nil {
+		// The caller appends component and CSS completions.
+		modules = append([]completionItem(nil), idx.modules...)
 	}
-	seen := make(map[string]bool)
-	var items []completionItem
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".gox") || modfile.IsModFile(e.Name()) {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err != nil {
-			continue
-		}
-		f, err := parser.Parse(string(data))
-		if err != nil || f.Module == "" || seen[f.Module] {
-			continue
-		}
-		hasExport := false
-		for _, c := range f.Components {
-			if c.Exported {
-				hasExport = true
-				break
-			}
-		}
-		if !hasExport {
-			for _, rb := range f.Routes {
-				if rb.Exported {
-					hasExport = true
-					break
-				}
-			}
-		}
-		if !hasExport {
-			continue
-		}
-		seen[f.Module] = true
-		items = append(items, completionItem{
-			Label:  f.Module,
-			Kind:   9,
-			Detail: fmt.Sprintf("GoX module (mod %s)", f.Module),
-		})
+	if pkgMF, ok := loadPackageMod(dir); ok {
+		return modules, len(packageExportedComponents(pkgMF)) > 0
 	}
-	return items
+	return modules, idx != nil && len(idx.items) > 0
 }
 
 func cssFilesInDir(dir string) []string {
@@ -89,10 +55,22 @@ func cssFilesInDir(dir string) []string {
 	return files
 }
 
+type dirIndexStamp struct {
+	mtime int64
+	size  int64
+	mode  os.FileMode
+	info  os.FileInfo
+}
+
+func (s dirIndexStamp) matches(other dirIndexStamp) bool {
+	return s.mtime == other.mtime && s.size == other.size && s.mode == other.mode && os.SameFile(s.info, other.info)
+}
+
 type dirIndexEntry struct {
-	mtimes map[string]int64
-	items  []completionItem
-	decls  map[string]*componentDecl
+	stamps  map[string]dirIndexStamp
+	items   []completionItem
+	modules []completionItem
+	decls   map[string]*componentDecl
 }
 
 var (
@@ -106,25 +84,28 @@ func getDirIndex(dir string) *dirIndexEntry {
 	if err != nil {
 		return nil
 	}
-	mtimes := make(map[string]int64, len(entries))
+	stamps := make(map[string]dirIndexStamp, len(entries))
 	var names []string
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".gox") || modfile.IsModFile(e.Name()) {
 			continue
 		}
 		info, infoErr := e.Info()
-		if infoErr != nil {
+		if infoErr == nil && info.Mode()&os.ModeSymlink != 0 {
+			info, infoErr = os.Stat(filepath.Join(cleanDir, e.Name()))
+		}
+		if infoErr != nil || info.IsDir() {
 			continue
 		}
-		mtimes[e.Name()] = info.ModTime().UnixNano()
+		stamps[e.Name()] = dirIndexStamp{info.ModTime().UnixNano(), info.Size(), info.Mode(), info}
 		names = append(names, e.Name())
 	}
 
 	dirIndexMu.RLock()
-	if cached, ok := dirIndexCache[cleanDir]; ok && len(cached.mtimes) == len(mtimes) {
+	if cached, ok := dirIndexCache[cleanDir]; ok && len(cached.stamps) == len(stamps) {
 		same := true
-		for k, v := range mtimes {
-			if cv, exists := cached.mtimes[k]; !exists || cv != v {
+		for k, v := range stamps {
+			if cv, exists := cached.stamps[k]; !exists || !cv.matches(v) {
 				same = false
 				break
 			}
@@ -137,12 +118,21 @@ func getDirIndex(dir string) *dirIndexEntry {
 	dirIndexMu.RUnlock()
 
 	sort.Strings(names)
-	var items []completionItem
+	var items, modules []completionItem
 	decls := make(map[string]*componentDecl)
+	seenModules := make(map[string]bool)
+	cacheable := true
 	for _, name := range names {
+		// Resolve file identity before caching; Windows may obtain it lazily
+		// from the path, which an atomic replacement can later change.
+		info := stamps[name].info
+		if !os.SameFile(info, info) {
+			cacheable = false
+		}
 		fullPath := filepath.Join(cleanDir, name)
 		data, err := os.ReadFile(fullPath)
 		if err != nil {
+			cacheable = false
 			continue
 		}
 		src := string(data)
@@ -150,6 +140,7 @@ func getDirIndex(dir string) *dirIndexEntry {
 		if err != nil {
 			continue
 		}
+		hasExport := false
 		for _, c := range f.Components {
 			if _, exists := decls[c.Name]; !exists {
 				lineIdx := c.Line - 1
@@ -169,6 +160,7 @@ func getDirIndex(dir string) *dirIndexEntry {
 				}
 			}
 			if c.Exported {
+				hasExport = true
 				items = append(items, completionItem{
 					Label:  c.Name,
 					Kind:   7,
@@ -177,6 +169,9 @@ func getDirIndex(dir string) *dirIndexEntry {
 			}
 		}
 		for _, rb := range f.Routes {
+			if rb.Exported {
+				hasExport = true
+			}
 			if rb.Name != "" {
 				if _, exists := decls[rb.Name]; !exists {
 					lineIdx := rb.Line - 1
@@ -203,16 +198,27 @@ func getDirIndex(dir string) *dirIndexEntry {
 				})
 			}
 		}
+		if hasExport && f.Module != "" && !seenModules[f.Module] {
+			seenModules[f.Module] = true
+			modules = append(modules, completionItem{
+				Label:  f.Module,
+				Kind:   9,
+				Detail: fmt.Sprintf("GoX module (mod %s)", f.Module),
+			})
+		}
 	}
 
 	entry := &dirIndexEntry{
-		mtimes: mtimes,
-		items:  items,
-		decls:  decls,
+		stamps:  stamps,
+		items:   items,
+		modules: modules,
+		decls:   decls,
 	}
-	dirIndexMu.Lock()
-	dirIndexCache[cleanDir] = entry
-	dirIndexMu.Unlock()
+	if cacheable {
+		dirIndexMu.Lock()
+		dirIndexCache[cleanDir] = entry
+		dirIndexMu.Unlock()
+	}
 	return entry
 }
 
