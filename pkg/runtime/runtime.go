@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"io"
+	"net/http"
 	"os"
 	"sync"
 )
@@ -86,6 +87,7 @@ type Context struct {
 	Bridge         JSBridge
 	OnDirty        func()
 	OnNavigate     func(target string, replace bool)
+	OnSetCookie    func(cookie http.Cookie)
 	OnUpdate       func(fn func()) bool // Set by a live session to run Update callbacks on its worker goroutine
 	Handlers       map[string]func(args []any)
 	UploadHandlers map[string]func(files []UploadFile)

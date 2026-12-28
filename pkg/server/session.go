@@ -263,6 +263,11 @@ func (a *App) handleWS(w http.ResponseWriter, r *http.Request) {
 		}
 		sess.setPendingNavigate(target, replace)
 	}
+	sess.rtCtx.OnSetCookie = func(c http.Cookie) {
+		if tok, err := a.cookies.put(c); err == nil {
+			sess.ExecJS(`fetch("/_gox/cookie?t="+encodeURIComponent(__v.t),{credentials:"same-origin"})`, map[string]any{"t": tok})
+		}
+	}
 
 	sess.runDone = make(chan struct{})
 	go sess.run(r.URL.Query().Get("recover") == "1")

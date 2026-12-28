@@ -47,6 +47,7 @@ type App struct {
 	TrustProxy              bool                       // Trust X-Forwarded-Proto/X-Forwarded-Host from any peer; only enable when a trusted reverse proxy strips client-supplied headers
 	TrustedProxies          []string                   // Trusted proxy IPs or CIDRs (or "*") that may set X-Forwarded-Proto/X-Forwarded-Host; forwarded headers are honoured only from matching peers
 	activeSessions          atomic.Int64
+	cookies                 cookieStore
 	mux                     *http.ServeMux
 	middlewares             []func(http.Handler) http.Handler
 	handler                 http.Handler
@@ -181,6 +182,7 @@ func (a *App) initRoutes() {
 	a.mux.HandleFunc("/_gox/components.js", a.handleComponentsJS)
 	a.mux.HandleFunc("/_gox/rpc", a.handleRPC)
 	a.mux.HandleFunc("/_gox/upload", a.handleUpload)
+	a.mux.HandleFunc("/_gox/cookie", a.handleCookie)
 }
 
 func (a *App) rebuildHandler() {
