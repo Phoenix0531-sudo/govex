@@ -44,6 +44,10 @@ func translateEventHandler(expr string) (string, string) {
 // `(v string) => save(v)`) into a Go function literal (`func() { clicks += 1 }`)
 // for custom component props.
 func translateArrowProp(expr string) (string, bool) {
+	return translateArrowPropForAttr("", expr)
+}
+
+func translateArrowPropForAttr(attrName, expr string) (string, bool) {
 	expr = strings.TrimSpace(expr)
 	idx := findHandlerArrow(expr)
 	if idx == -1 {
@@ -52,6 +56,12 @@ func translateArrowProp(expr string) (string, bool) {
 	lhs := strings.TrimSpace(expr[:idx])
 	if strings.HasPrefix(lhs, "(") && strings.HasSuffix(lhs, ")") {
 		lhs = strings.TrimSpace(lhs[1 : len(lhs)-1])
+	}
+	if isSimpleIdent(lhs) {
+		switch strings.ToLower(attrName) {
+		case "oninput", "onchange", "onsearch", "onselect", "onquery":
+			lhs += " string"
+		}
 	}
 	body := strings.TrimSpace(expr[idx+2:])
 	if strings.HasPrefix(body, "{") && strings.HasSuffix(body, "}") {

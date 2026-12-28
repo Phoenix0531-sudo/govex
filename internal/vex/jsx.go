@@ -417,7 +417,7 @@ func (c *compiler) emitChildComponent(w *bytes.Buffer, el *parser.ElementNode) e
 						Hints:    []string{"use @js(...) on a native HTML element (e.g. <button onClick={@js(...)}>), or pass a Go function"},
 					}
 				}
-				if fnExpr, ok := translateArrowProp(raw); ok {
+				if fnExpr, ok := translateArrowPropForAttr(attr.Name, raw); ok {
 					expr = fnExpr
 				} else {
 					expr = translateExpr(attr.Value)
