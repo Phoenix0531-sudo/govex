@@ -247,7 +247,18 @@ func (c *compiler) emitComponent(comp *parser.Component) error {
 		if d.Type != "" {
 			fmt.Fprintf(&c.buf, "\tvar %s %s = %s\n", lhs, d.Type, d.Expr)
 		} else {
-			fmt.Fprintf(&c.buf, "\t%s := %s\n", lhs, d.Expr)
+			allBlank := true
+			for _, n := range names {
+				if n != "_" {
+					allBlank = false
+					break
+				}
+			}
+			if allBlank {
+				fmt.Fprintf(&c.buf, "\t%s = %s\n", lhs, d.Expr)
+			} else {
+				fmt.Fprintf(&c.buf, "\t%s := %s\n", lhs, d.Expr)
+			}
 		}
 		for _, n := range names {
 			if n != "_" {
