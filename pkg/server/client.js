@@ -1698,6 +1698,9 @@
     node.__goxLeaving = true;
     node.removeAttribute("data-gox-key");
     node.style.pointerEvents = "none";
+    if (document.activeElement && node.contains(document.activeElement) && typeof document.activeElement.blur === "function") {
+      document.activeElement.blur();
+    }
     node.setAttribute("aria-hidden", "true");
     void node.offsetWidth;
     node.setAttribute("data-gox-leaving", "");
@@ -1901,18 +1904,36 @@
               : next.textContent
             : next.getAttribute("value") ?? "";
 
-        const isFocused = document.activeElement === cur;
-        const hasInFlight = (cur.__goxSentSeq || 0) > lastAck;
-        const userHasUnsentEdits =
-          cur.__goxLastSent === undefined
-            ? cur.value !== prevServerVal
-            : cur.value !== cur.__goxLastSent;
-        const serverChangedValue =
-          cur.__goxLastSent !== undefined
-            ? nextVal !== cur.__goxLastSent
-            : nextVal !== prevServerVal;
+        const handlerChanged =
+          cur.getAttribute("data-gox-on-input") !== next.getAttribute("data-gox-on-input") ||
+          cur.getAttribute("data-gox-on-change") !== next.getAttribute("data-gox-on-change") ||
+          cur.getAttribute("data-gox-bind") !== next.getAttribute("data-gox-bind");
 
-        shouldSyncVal = !isFocused || (!hasInFlight && !userHasUnsentEdits && serverChangedValue);
+        if (handlerChanged && !next.hasAttribute("data-gox-key")) {
+          const prevTimer = debounceTimers.get(cur);
+          if (prevTimer) {
+            clearTimeout(prevTimer);
+            debounceTimers.delete(cur);
+          }
+          cur.__goxServerVal = undefined;
+          cur.__goxLastSent = undefined;
+          cur.__goxSentSeq = 0;
+          shouldSyncVal = true;
+        } else {
+          const isFocused = document.activeElement === cur;
+          const hasPendingDebounce = debounceTimers.has(cur);
+          const hasInFlight = (cur.__goxSentSeq || 0) > lastAck;
+          const userHasUnsentEdits =
+            cur.__goxLastSent === undefined
+              ? cur.value !== prevServerVal
+              : cur.value !== cur.__goxLastSent;
+          const serverChangedValue =
+            cur.__goxLastSent !== undefined
+              ? nextVal !== cur.__goxLastSent
+              : nextVal !== prevServerVal;
+
+          shouldSyncVal = !hasPendingDebounce && !hasInFlight && (!isFocused || (!userHasUnsentEdits && serverChangedValue));
+        }
       } else if (isCheckedControl) {
         const prevServerChecked =
           cur.__goxServerChecked !== undefined
