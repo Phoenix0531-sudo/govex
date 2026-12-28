@@ -18,6 +18,7 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -154,31 +155,37 @@ func addPackageRecursive(
 	visiting[visitKey] = true
 	defer delete(visiting, visitKey)
 
-	// Deduplicate: if this exact source+subpath+version is already locked & present on disk, reuse it.
-	if pt.Version != "" {
-		candidateDir := packageDirName(pt.Source, pt.Subpath, pt.Version)
-		candidateRel := filepath.ToSlash(filepath.Join(".gox", "pkg", candidateDir))
-		candidateAbs := filepath.Join(absDir, filepath.FromSlash(candidateRel))
-		if existingAlias, existingLP, ok := findLockedByPath(lf, candidateRel); ok {
-			if info, statErr := os.Stat(candidateAbs); statErr == nil && info.IsDir() {
-				if pkgMF, loadErr := loadRawModFile(candidateAbs); loadErr == nil && pkgMF.IsPackage() {
-					alias := existingAlias
+	// MVS deduplication: check if this repo (source+subpath) is already locked & present on disk.
+	var existingBySourceAlias string
+	var existingBySourceLP modfile.LockedPackage
+	var existingBySourceDir string
+	if exAlias, exLP, ok := findLockedBySource(lf, pt.Source, pt.Subpath); ok {
+		existingBySourceAlias = exAlias
+		existingBySourceLP = exLP
+		existingBySourceDir = path.Base(exLP.Path)
+		exAbs := filepath.Join(absDir, filepath.FromSlash(exLP.Path))
+		if info, statErr := os.Stat(exAbs); statErr == nil && info.IsDir() {
+			if pkgMF, loadErr := loadRawModFile(exAbs); loadErr == nil && pkgMF.IsPackage() {
+				exactMatch := pt.Version != "" && exLP.Version == pt.Version
+				reuseTransitive := transitive && (!exLP.Transitive || (pt.Version != "" && comparePkgVersion(exLP.Version, pt.Version) >= 0))
+				if exactMatch || reuseTransitive {
+					alias := exAlias
 					if !transitive {
 						alias = choosePackageAlias(explicitAlias, pkgMF.Pkg.Name, pt)
-						if err := bindRootAlias(absDir, rootMF, alias, candidateRel); err != nil {
+						if err := bindRootAlias(absDir, rootMF, alias, exLP.Path); err != nil {
 							return installedPkgInfo{}, err
 						}
-						if existingLP.Transitive {
-							existingLP.Transitive = false
-							delete(lf.Packages, existingAlias)
-							lf.Packages[alias] = existingLP
+						if exLP.Transitive {
+							exLP.Transitive = false
+							delete(lf.Packages, exAlias)
+							lf.Packages[alias] = exLP
 						}
 					}
 					return installedPkgInfo{
 						alias:   alias,
-						dirName: candidateDir,
-						relPath: candidateRel,
-						version: existingLP.Version,
+						dirName: existingBySourceDir,
+						relPath: exLP.Path,
+						version: exLP.Version,
 					}, nil
 				}
 			}
@@ -194,6 +201,9 @@ func addPackageRecursive(
 	resolvedVer, commitSHA, err := fetchPackageToDir(pt, tmpDir)
 	if err != nil {
 		return installedPkgInfo{}, err
+	}
+	if err := pruneGoxIgnored(tmpDir); err != nil {
+		return installedPkgInfo{}, fmt.Errorf("prune .goxignore (%s): %w", pt.Source, err)
 	}
 
 	pkgMF, err := loadRawModFile(tmpDir)
@@ -226,6 +236,13 @@ func addPackageRecursive(
 		return installedPkgInfo{}, err
 	}
 
+	if existingBySourceDir != "" && existingBySourceDir != dirName {
+		if err := rewriteSiblingPackageRefs(absDir, existingBySourceDir, dirName); err != nil {
+			return installedPkgInfo{}, err
+		}
+		_ = os.RemoveAll(filepath.Join(absDir, filepath.FromSlash(existingBySourceLP.Path)))
+	}
+
 	if _, err := modfile.Load(finalAbsPath); err != nil {
 		return installedPkgInfo{}, fmt.Errorf("invalid GoVex package (%s): %w", pt.Source, err)
 	}
@@ -239,11 +256,18 @@ func addPackageRecursive(
 
 	lockKey := alias
 	if transitive {
-		if existing, exists := lf.Packages[lockKey]; exists && existing.Path != finalRelPath {
+		if existing, exists := lf.Packages[lockKey]; exists && existing.Path != finalRelPath && existing.Source != pt.Source {
 			lockKey = dirName
 		}
 	}
 	prev, hadPrev := lf.Packages[lockKey]
+	if existingBySourceAlias != "" && existingBySourceAlias != lockKey {
+		if existingBySourceLP.Transitive == transitive || !existingBySourceLP.Transitive {
+			prev = existingBySourceLP
+			hadPrev = true
+		}
+		delete(lf.Packages, existingBySourceAlias)
+	}
 	lf.Packages[lockKey] = modfile.LockedPackage{
 		Source:     pt.Source,
 		Subpath:    pt.Subpath,
@@ -333,6 +357,92 @@ func findLockedByPath(lf *modfile.LockFile, relPath string) (string, modfile.Loc
 		}
 	}
 	return "", modfile.LockedPackage{}, false
+}
+
+func findLockedBySource(lf *modfile.LockFile, source, subpath string) (string, modfile.LockedPackage, bool) {
+	for alias, lp := range lf.Packages {
+		if lp.Source == source && lp.Subpath == subpath {
+			return alias, lp, true
+		}
+	}
+	return "", modfile.LockedPackage{}, false
+}
+
+// comparePkgVersion compares two package versions numerically when both are
+// semver tags (vMAJOR.MINOR.PATCH). Returns >0 if a > b, <0 if a < b, 0 if equal
+// or not directly comparable.
+func comparePkgVersion(a, b string) int {
+	if a == b {
+		return 0
+	}
+	pa, okA := parseSemverParts(a)
+	pb, okB := parseSemverParts(b)
+	if !okA || !okB {
+		return 0
+	}
+	for i := 0; i < 3; i++ {
+		if pa[i] != pb[i] {
+			if pa[i] > pb[i] {
+				return 1
+			}
+			return -1
+		}
+	}
+	return 0
+}
+
+func parseSemverParts(v string) ([3]int, bool) {
+	var out [3]int
+	s := strings.TrimPrefix(strings.TrimSpace(v), "v")
+	if idx := strings.IndexAny(s, "-+"); idx != -1 {
+		s = s[:idx]
+	}
+	parts := strings.Split(s, ".")
+	if len(parts) < 2 || len(parts) > 3 {
+		return out, false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
+}
+
+// rewriteSiblingPackageRefs updates sibling package _mod.gox alias targets
+// pointing at ../oldDirName/ to ../newDirName/.
+func rewriteSiblingPackageRefs(absDir, oldDirName, newDirName string) error {
+	pkgRoot := filepath.Join(absDir, ".gox", "pkg")
+	entries, err := os.ReadDir(pkgRoot)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	oldTarget := "../" + oldDirName + "/"
+	newTarget := "../" + newDirName + "/"
+	for _, entry := range entries {
+		if !entry.IsDir() || entry.Name() == newDirName || entry.Name() == oldDirName {
+			continue
+		}
+		subDir := filepath.Join(pkgRoot, entry.Name())
+		mf, err := loadRawModFile(subDir)
+		if err != nil {
+			continue
+		}
+		for alias, target := range mf.Aliases {
+			clean := strings.TrimSuffix(filepath.ToSlash(target), "/") + "/"
+			if clean == oldTarget {
+				if err := upsertModAlias(filepath.Join(subDir, mf.FileName), alias, newTarget); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func bindRootAlias(absDir string, rootMF *modfile.ModFile, alias, finalRelPath string) error {
@@ -450,6 +560,10 @@ func RunInstall(args []string) error {
 		if _, _, err := fetchPackageToDir(pt, tmpDir); err != nil {
 			_ = os.RemoveAll(tmpDir)
 			return fmt.Errorf("install %s: %w", alias, err)
+		}
+		if err := pruneGoxIgnored(tmpDir); err != nil {
+			_ = os.RemoveAll(tmpDir)
+			return fmt.Errorf("install %s: prune .goxignore: %w", alias, err)
 		}
 		gotHash, err := hashDirSHA256(tmpDir)
 		if err != nil {
