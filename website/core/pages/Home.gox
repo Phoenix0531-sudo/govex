@@ -22,12 +22,12 @@ export component Home(nav *router.Nav) {
     return (
         <div>
             <HomeHero />
+            <CommunityBand />
             <ChoresSection />
             <BenchSection />
             <WallBand />
             <PicksSection />
             <StartSection />
-            <CommunityBand />
         </div>
     )
 }

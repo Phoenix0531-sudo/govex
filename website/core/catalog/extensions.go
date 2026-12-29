@@ -4,18 +4,76 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
+	"path"
 	"strings"
 	"sync"
 	"time"
 )
 
+// DefaultExtensionCover is served when an extension does not provide its own cover media.
+const DefaultExtensionCover = "/art/extension-cover.webp"
+
 // Extension describes a community package from the GoVex registry.
 type Extension struct {
 	Name        string   `json:"name"`
 	Repo        string   `json:"repo"`
+	Homepage    string   `json:"homepage,omitempty"`
+	Cover       string   `json:"cover,omitempty"`
 	Description string   `json:"description"`
 	Author      string   `json:"author"`
 	Tags        []string `json:"tags,omitempty"`
+}
+
+// URL returns the extension's custom homepage when valid, falling back to Repo.
+func (e Extension) URL() string {
+	if h := safeHTTPSURL(e.Homepage); h != "" {
+		return h
+	}
+	if r := safeHTTPSURL(e.Repo); r != "" {
+		return r
+	}
+	return "#"
+}
+
+// CoverURL returns a safe https:// cover URL, or "" when none was provided.
+func (e Extension) CoverURL() string {
+	return safeHTTPSURL(e.Cover)
+}
+
+// CoverIsVideo reports whether CoverURL points to a video asset (.mp4 or .webm).
+func (e Extension) CoverIsVideo() bool {
+	c := e.CoverURL()
+	if c == "" {
+		return false
+	}
+	u, err := url.Parse(c)
+	if err != nil {
+		return false
+	}
+	ext := strings.ToLower(path.Ext(u.Path))
+	return ext == ".mp4" || ext == ".webm"
+}
+
+// HasBuiltInArt preserves the bespoke artwork of the original published extensions
+// ("icons" and "vexui") when they do not specify an explicit cover URL.
+func (e Extension) HasBuiltInArt() bool {
+	if e.CoverURL() != "" {
+		return false
+	}
+	return e.Name == "icons" || e.Name == "vexui"
+}
+
+func safeHTTPSURL(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	u, err := url.Parse(s)
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Host == "" {
+		return ""
+	}
+	return s
 }
 
 // registryIndexURL is a variable so that tests can serve their own index.
