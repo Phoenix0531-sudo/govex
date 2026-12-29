@@ -298,6 +298,13 @@
     for (const a of links) if (a.classList.contains("here") !== (a === here)) a.classList.toggle("here", a === here);
   };
 
+  document.addEventListener("error", (e) => {
+    const img = e.target;
+    if (img && img.tagName === "IMG" && img.dataset.fallbackSrc && img.getAttribute("src") !== img.dataset.fallbackSrc) {
+      img.src = img.dataset.fallbackSrc;
+    }
+  }, true);
+
   document.addEventListener("DOMContentLoaded", () => {
     fill();
     mark();

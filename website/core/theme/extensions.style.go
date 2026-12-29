@@ -13,13 +13,22 @@ var (
 		Lg:            &styles.Style{FlexDirection: "row", AlignItems: "center"},
 	}
 
-	ExtPublishBtn = Btn.Merge(styles.Style{AlignSelf: "flex-start", FlexShrink: "0", Lg: &styles.Style{AlignSelf: "center"}})
+	ExtPublishBtn = Btn.Merge(
+		styles.Style{
+			AlignSelf:  "flex-start",
+			FlexShrink: "0",
+			Lg:         &styles.Style{AlignSelf: "center"},
+		},
+	)
 
 	ExtGrid = Wrap.Merge(styles.Style{
 		Display:             "grid",
 		GridTemplateColumns: "minmax(0, 1fr)",
 		Gap:                 "20px",
-		Md:                  &styles.Style{GridTemplateColumns: "repeat(2, minmax(0, 1fr))", Gap: "24px"},
+		Md: &styles.Style{
+			GridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+			Gap:                 "24px",
+		},
 	})
 
 	ExtCard = styles.Style{
@@ -33,23 +42,45 @@ var (
 	}
 
 	ExtArt = styles.Style{
-		Display:  "grid",
-		Height:   "200px",
-		Padding:  "20px",
-		Overflow: "hidden",
-		Bg:       "var(--cyan)",
-		Color:    "var(--navy)",
-		Extra:    map[string]string{"place-items": "center"},
-		Lg:       &styles.Style{Height: "240px"},
+		Position:       "relative",
+		Display:        "grid",
+		Height:         "200px",
+		Padding:        "20px",
+		Overflow:       "hidden",
+		Bg:             "var(--cyan)",
+		Color:          "var(--navy)",
+		Cursor:         "pointer",
+		TextDecoration: "none",
+		Extra:          map[string]string{"place-items": "center"},
+		Lg:             &styles.Style{Height: "240px"},
 	}
 	ExtArtIcons      = ExtArt.Merge(styles.Style{Bg: "var(--sun)"})
 	ExtArtComponents = ExtArt.Merge(styles.Style{Bg: "var(--cobalt)"})
+	ExtArtMedia      = ExtArt.Merge(styles.Style{
+		Padding: "0",
+		Bg:      "var(--soft)",
+		Rules: map[string]*styles.Style{
+			" img, video": {
+				Display:    "block",
+				Width:      "100%",
+				Height:     "100%",
+				ObjectFit:  "cover",
+				Transition: "transform 220ms ease",
+			},
+			":hover img, :hover video": {
+				Transform: "scale(1.02)",
+			},
+		},
+	})
 
 	ExtIcons = styles.Style{
 		Display:             "grid",
 		GridTemplateColumns: "repeat(6, 26px)",
 		Gap:                 "30px 14px",
-		Lg:                  &styles.Style{GridTemplateColumns: "repeat(6, 32px)", Gap: "36px 32px"},
+		Lg: &styles.Style{
+			GridTemplateColumns: "repeat(6, 32px)",
+			Gap:                 "36px 32px",
+		},
 		Rules: map[string]*styles.Style{
 			" .ic": {Width: "100%", Height: "auto", AspectRatio: "1"},
 		},
@@ -226,7 +257,9 @@ var (
 				FontSize:            "16px",
 				LineHeight:          "25px",
 				TextDecoration:      "none",
-				Md:                  &styles.Style{GridTemplateColumns: "190px minmax(0, 1fr) 20px"},
+				Md: &styles.Style{
+					GridTemplateColumns: "190px minmax(0, 1fr) 20px",
+				},
 			},
 			" > a b": {Color: "var(--ink)", FontSize: "17px"},
 			" > a .ic": {
