@@ -75,7 +75,9 @@ func ValidateDocument(filePath, text string) diag.List {
 			if errors.As(err, &list) {
 				return list
 			}
-			return diag.List{{File: base, Line: 1, Code: "E010", Severity: diag.Error, Message: err.Error()}}
+			return diag.List{
+				{File: base, Line: 1, Code: "E010", Severity: diag.Error, Message: err.Error()},
+			}
 		}
 		if filePath != "" {
 			mf.RootDir = filepath.Dir(filePath)
@@ -147,7 +149,10 @@ func (m *goplsManager) typecheckGoInProject(filePath, goxText string) diag.List 
 	return m.typecheckGoInProjectContext(context.Background(), filePath, goxText)
 }
 
-func (m *goplsManager) typecheckGoInProjectContext(ctx context.Context, filePath, goxText string) diag.List {
+func (m *goplsManager) typecheckGoInProjectContext(
+	ctx context.Context,
+	filePath, goxText string,
+) diag.List {
 	projDir := findProjectRoot(filepath.Dir(filePath))
 	if projDir == "" {
 		return nil
@@ -422,29 +427,66 @@ func stripCommentsAndStrings(text string) string {
 			}
 			continue
 		}
-		// Quoted string (double or single, no escape handling beyond basic \")
-		if c == '"' || c == '\'' {
-			quote := c
+		// Double-quoted string (stop at newline so an unclosed quote cannot swallow the file)
+		if c == '"' {
 			b.WriteByte(' ')
 			i++
 			for i < len(text) {
 				if text[i] == '\\' && i+1 < len(text) {
+					if text[i+1] == '\n' {
+						b.WriteString(" \n")
+						i += 2
+						continue
+					}
 					b.WriteString("  ")
 					i += 2
 					continue
 				}
-				if text[i] == quote {
+				if text[i] == '"' {
 					b.WriteByte(' ')
 					i++
 					break
 				}
 				if text[i] == '\n' {
 					b.WriteByte('\n')
-				} else {
-					b.WriteByte(' ')
+					i++
+					break
 				}
+				b.WriteByte(' ')
 				i++
 			}
+			continue
+		}
+		// Single-quoted rune literal (avoid swallowing JSX text apostrophes like "Here's" or "d'urgence")
+		if c == '\'' {
+			if i == 0 || !isIdentChar(text[i-1]) {
+				j := i + 1
+				limit := i + 13
+				if limit > len(text) {
+					limit = len(text)
+				}
+				end := -1
+				for j < limit && text[j] != '\n' {
+					if text[j] == '\\' && j+1 < len(text) && text[j+1] != '\n' {
+						j += 2
+						continue
+					}
+					if text[j] == '\'' {
+						end = j
+						break
+					}
+					j++
+				}
+				if end > i {
+					for k := i; k <= end; k++ {
+						b.WriteByte(' ')
+					}
+					i = end + 1
+					continue
+				}
+			}
+			b.WriteByte('\'')
+			i++
 			continue
 		}
 		b.WriteByte(c)

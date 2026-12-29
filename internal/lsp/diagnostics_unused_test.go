@@ -157,3 +157,34 @@ export component App() { return <div /> }
 		t.Fatalf("expected the unused import hint only, got %#v", diags)
 	}
 }
+
+func TestUnusedImportsWithApostropheInJSXText(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "_mod.gox"), []byte(`map { ui -> "./Button.gox" }`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "Button.gox"), []byte("mod ui\nexport component Button() { return <div /> }\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	srv := NewServer(bytes.NewBuffer(nil), &out)
+	srv.gopls = nil
+	src := `mod app
+from "ui" use { Button }
+import "fmt"
+
+export component App() {
+	return (
+		<div>
+			<p>Here's where your finances stand this month.</p>
+			<span>{fmt.Sprintf("%d", 42)}</span>
+			<Button />
+		</div>
+	)
+}
+`
+	diags := openForCodeActions(t, srv, &out, pathToFileURI(filepath.Join(dir, "App.gox")), src)
+	if got := diagnosticsWithCode(diags, "H001"); len(got) != 0 {
+		t.Fatalf("expected zero H001 unused-import diagnostics after JSX apostrophe, got %#v", got)
+	}
+}
