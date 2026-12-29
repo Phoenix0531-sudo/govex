@@ -424,9 +424,10 @@ func TestLayoutKeepAlivePreservesLRUAndPurgesOnExit(t *testing.T) {
 		},
 	}
 	addPage := func(pattern, name string, opts ...RouteOption) {
-		if err := tree.Add(pattern, func(ctx *goxrt.Context, _ *Nav, _ Params) (goxrt.Component, bool) {
+		if err := tree.Add(pattern, func(ctx *goxrt.Context, nav *Nav, _ Params) (goxrt.Component, bool) {
 			mounts[name]++
 			n := mounts[name]
+			nav.SetTitle("Title " + name)
 			return &testViewComp{fn: func(w io.Writer) error {
 				_, err := fmt.Fprintf(w, "%s#%d", name, n)
 				return err
@@ -460,6 +461,9 @@ func TestLayoutKeepAlivePreservesLRUAndPurgesOnExit(t *testing.T) {
 	}
 	if h.RenderedHTML() != "A#1" {
 		t.Fatalf("return to /a = %q, want preserved A#1", h.RenderedHTML())
+	}
+	if h.Title() != "Title A" {
+		t.Fatalf("return to /a title = %q, want %q", h.Title(), "Title A")
 	}
 
 	// Visit /c: LRU cap is 2, so /b (least recently used) is evicted while /a and /c stay alive.
