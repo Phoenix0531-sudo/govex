@@ -49,3 +49,46 @@ func TestExtensionsAsksADownRegistryOnce(t *testing.T) {
 		t.Errorf("asked the registry %d times, want 1", calls)
 	}
 }
+
+func TestExtensionHomepageAndCoverHelpers(t *testing.T) {
+	// 1. Custom homepage & video cover
+	extVid := Extension{
+		Name:     "charts",
+		Repo:     "https://github.com/acme/charts",
+		Homepage: "https://charts.example.com",
+		Cover:    "https://charts.example.com/demo.webm?v=1",
+	}
+	if got := extVid.URL(); got != "https://charts.example.com" {
+		t.Errorf("URL() = %q, want homepage", got)
+	}
+	if !extVid.CoverIsVideo() {
+		t.Errorf("expected CoverIsVideo() == true for .webm")
+	}
+	if extVid.HasBuiltInArt() {
+		t.Errorf("expected HasBuiltInArt() == false for charts")
+	}
+
+	// 2. Fallback to repo when homepage is missing or non-https
+	extFallback := Extension{
+		Name:     "forms",
+		Repo:     "https://github.com/acme/forms",
+		Homepage: "javascript:alert(1)",
+		Cover:    "http://insecure.example.com/cover.png",
+	}
+	if got := extFallback.URL(); got != "https://github.com/acme/forms" {
+		t.Errorf("URL() = %q, want repo fallback", got)
+	}
+	if got := extFallback.CoverURL(); got != "" {
+		t.Errorf("CoverURL() = %q, want empty for non-https URL", got)
+	}
+
+	// 3. Existing published extensions preserve built-in art unless cover is explicitly set
+	legacy := Extension{Name: "vexui", Repo: "https://github.com/Nehonix-Team/VexUI"}
+	if !legacy.HasBuiltInArt() {
+		t.Errorf("expected HasBuiltInArt() == true for vexui without explicit cover")
+	}
+	legacyWithCover := Extension{Name: "vexui", Repo: "https://github.com/Nehonix-Team/VexUI", Cover: "https://vexui.nehonix.com/cover.png"}
+	if legacyWithCover.HasBuiltInArt() {
+		t.Errorf("expected HasBuiltInArt() == false when explicit cover is set")
+	}
+}

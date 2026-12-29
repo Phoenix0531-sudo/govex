@@ -191,11 +191,16 @@ Once your extension is tagged and published:
    {
      "name": "myui",
      "repo": "https://github.com/your-org/myui",
+     "homepage": "https://myui.example.com",
+     "cover": "https://myui.example.com/cover.webp",
      "description": "Short description of your GoVex extension",
      "author": "your-github-handle",
      "tags": ["ui", "components"]
    }
    ```
+   - `homepage` *(optional, `https://`)*: custom landing page, docs site, or live demo URL opened when visitors click your extension card on the GoVex Extensions page (defaults to `repo` when omitted).
+   - `cover` *(optional, `https://`)*: image (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.svg`, `.avif` — 16:9 recommended) or short muted loop video (`.mp4`, `.webm`) shown as the card artwork on the Extensions page. When omitted, GoVex displays the default GoVex extension mascot cover.
+
    Once merged, anyone can discover and install your extension by short name:
    ```bash
    govex search myui
