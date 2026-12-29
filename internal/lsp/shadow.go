@@ -1147,14 +1147,9 @@ func isVoidHTMLShadowTag(tag string) bool {
 	return false
 }
 
-// updateGoJSXState updates multiline JSX tag and element nesting state across
+// updateGoJSXStateNamed updates multiline JSX tag and element nesting state across
 // lines inside `@go(...)` so multiline JSX attributes and children are
 // sanitized rather than emitted as raw Go.
-// func updateGoJSXState(line string, tagKind, elemDepth, braceDepth *int) {
-// 	var tagName string
-// 	updateGoJSXStateNamed(line, tagKind, elemDepth, braceDepth, &tagName)
-// }
-
 func updateGoJSXStateNamed(line string, tagKind, elemDepth, braceDepth *int, tagName *string) {
 	for i := 0; i < len(line); i++ {
 		ch := line[i]
