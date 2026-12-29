@@ -9,10 +9,13 @@ import (
 )
 
 type childEntry struct {
-	comp     Component
-	propsSig string
-	seen     bool
-	props    *string // JSON of the values passed to the constructor, from RenderChildProps
+	comp          Component
+	propsSig      string
+	seen          bool
+	props         *string // JSON of the values passed to the constructor, from RenderChildProps
+	keepOwner     string  // non-empty if kept alive while owner layout stays mounted
+	keepLimit     int     // per-owner LRU page cap
+	lastSeenOrder uint64  // renderTick when last seen
 }
 
 type scopedComponent struct {
@@ -98,7 +101,11 @@ func (c *Context) RenderChild(w io.Writer, key, propsSig string, factory func() 
 // RenderChildProps is RenderChild for a component with parameters. factory also returns the
 // values it passed, so that a component that runs in the browser starts there from the
 // same values.
-func (c *Context) RenderChildProps(w io.Writer, key, propsSig string, factory func() (Component, []any)) error {
+func (c *Context) RenderChildProps(
+	w io.Writer,
+	key, propsSig string,
+	factory func() (Component, []any),
+) error {
 	if c == nil {
 		comp, _ := factory()
 		return comp.Render(w)
@@ -142,7 +149,12 @@ func (c *Context) RenderChildProps(w io.Writer, key, propsSig string, factory fu
 
 // RenderChildWithChildren mounts or reuses a child component, refreshes its children
 // callback when supported, and renders it on the server.
-func (c *Context) RenderChildWithChildren(w io.Writer, key, propsSig string, ch Children, factory func() Component) error {
+func (c *Context) RenderChildWithChildren(
+	w io.Writer,
+	key, propsSig string,
+	ch Children,
+	factory func() Component,
+) error {
 	if c == nil {
 		comp := factory()
 		if cc, ok := comp.(ChildrenContainer); ok {
@@ -165,7 +177,11 @@ func (c *Context) RenderChildWithChildren(w io.Writer, key, propsSig string, ch 
 
 // RenderChildOnServer is RenderChild for an instance that stays on the server even when
 // the component also runs in the browser, as `<Comp server />` asks.
-func (c *Context) RenderChildOnServer(w io.Writer, key, propsSig string, factory func() Component) error {
+func (c *Context) RenderChildOnServer(
+	w io.Writer,
+	key, propsSig string,
+	factory func() Component,
+) error {
 	if c == nil {
 		return factory().Render(w)
 	}
@@ -199,7 +215,10 @@ func (c *Context) MountChild(key, propsSig string, factory func() Component) Com
 }
 
 // TryMountChild reconciles a child component like MountChild, allowing factory to signal invalid params/props (ok=false).
-func (c *Context) TryMountChild(key, propsSig string, factory func() (Component, bool)) (Component, bool) {
+func (c *Context) TryMountChild(
+	key, propsSig string,
+	factory func() (Component, bool),
+) (Component, bool) {
 	if c == nil {
 		return factory()
 	}
@@ -244,6 +263,21 @@ func (c *Context) TryMountChild(key, propsSig string, factory func() (Component,
 	}
 	c.mu.Unlock()
 	return comp, true
+}
+
+// MarkKeepAlive marks a mounted page scope to stay alive across navigations
+// while ownerKey (its enclosing layout scope) remains mounted, up to limit pages (LRU).
+func (c *Context) MarkKeepAlive(pageKey, ownerKey string, limit int) {
+	if c == nil || pageKey == "" || ownerKey == "" || limit <= 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if entry, ok := c.children[pageKey]; ok {
+		entry.keepOwner = ownerKey
+		entry.keepLimit = limit
+		entry.lastSeenOrder = c.renderTick
+	}
 }
 
 // ChildCount returns the number of currently mounted child component instances (for metrics/tests).

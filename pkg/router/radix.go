@@ -18,9 +18,11 @@ type Params map[string]string
 type GuardFunc func(ctx context.Context) (redirect string, ok bool)
 
 // LayoutEntry identifies a persistent layout wrapper component in a route's layout chain.
+// When KeepAlive > 0, up to KeepAlive child pages remain mounted (LRU) while this layout stays mounted.
 type LayoutEntry struct {
-	Key     string
-	Factory func(ctx *goxrt.Context) goxrt.Component
+	Key       string
+	KeepAlive int
+	Factory   func(ctx *goxrt.Context) goxrt.Component
 }
 
 // PageFactory builds the leaf component for a matched route and reports whether params were valid.
@@ -404,7 +406,18 @@ func (r *routerRootComponent) Render(w io.Writer) error {
 		if routeID != r.lastRouteID {
 			r.ctx.SetTitle("")
 		}
+		var keepOwnerKey string
+		var keepLimit int
+		for _, lay := range res.Layouts {
+			if lay.KeepAlive > 0 {
+				keepOwnerKey = "route:layout:" + lay.Key
+				keepLimit = lay.KeepAlive
+			}
+		}
 		pageKey := "route:page:" + res.Pattern
+		if keepLimit > 0 && sig != "" {
+			pageKey += "|" + sig
+		}
 		if mounted, ok := r.ctx.TryMountChild(pageKey, sig, func() (goxrt.Component, bool) {
 			return res.Page(r.ctx, Use(r.ctx), res.Params)
 		}); ok && mounted != nil {
@@ -412,6 +425,9 @@ func (r *routerRootComponent) Render(w io.Writer) error {
 			// A page title takes precedence over a layout title.
 			pageTitle := r.ctx.CurrentTitle()
 			layoutComps := r.mountLayouts(res.Layouts)
+			if keepLimit > 0 {
+				r.ctx.MarkKeepAlive(pageKey, keepOwnerKey, keepLimit)
+			}
 			if pageTitle != "" {
 				r.ctx.SetTitle(pageTitle)
 			}

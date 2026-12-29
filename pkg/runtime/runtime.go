@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 )
 
@@ -116,6 +118,7 @@ type Context struct {
 	effectSeq      int
 	inRender       bool
 	inMount        bool
+	renderTick     uint64
 	viewport       Viewport
 	usesViewport   bool
 	dark           bool
@@ -173,6 +176,7 @@ func (c *Context) BeginRender() {
 	c.effects = c.effects[:0]
 	c.effectSeq = 0
 	c.inRender = true
+	c.renderTick++
 	c.evtSeq = 0 // The same page gets the same IDs, so a patch holds only what changed
 	c.Status = 0
 	clear(c.pageHead)
@@ -183,6 +187,8 @@ func (c *Context) BeginRender() {
 }
 
 // EndRender prunes child component instances that were not rendered in the latest pass (prevents memory leaks).
+// Pages registered via MarkKeepAlive remain mounted (up to their owner's LRU limit) as long as their owner
+// layout stays mounted in the current render pass, and are purged immediately once the owner layout unmounts.
 func (c *Context) EndRender() {
 	if c == nil {
 		return
@@ -190,14 +196,67 @@ func (c *Context) EndRender() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.inRender = false
+
+	type keptPage struct {
+		key   string
+		order uint64
+		limit int
+	}
+	byOwner := make(map[string][]keptPage)
 	for k, entry := range c.children {
-		if !entry.seen {
-			delete(c.children, k)
-			delete(c.mounted, k)
-			delete(c.mountEffects, k)
-			delete(c.scopeTimings, k)
-			c.dropBindersLocked(k)
+		if entry.keepOwner == "" || entry.keepLimit <= 0 {
+			continue
 		}
+		if owner, ok := c.children[entry.keepOwner]; ok && owner.seen {
+			byOwner[entry.keepOwner] = append(byOwner[entry.keepOwner], keptPage{
+				key:   k,
+				order: entry.lastSeenOrder,
+				limit: entry.keepLimit,
+			})
+		}
+	}
+
+	var keptPrefixes []string
+	preserved := make(map[string]bool)
+	for _, list := range byOwner {
+		slices.SortFunc(list, func(a, b keptPage) int {
+			if a.order > b.order {
+				return -1
+			}
+			if a.order < b.order {
+				return 1
+			}
+			return strings.Compare(a.key, b.key)
+		})
+		limit := list[0].limit
+		if len(list) > limit {
+			list = list[:limit]
+		}
+		for _, kp := range list {
+			preserved[kp.key] = true
+			keptPrefixes = append(keptPrefixes, kp.key+"/")
+		}
+	}
+
+	for k, entry := range c.children {
+		if entry.seen || preserved[k] {
+			continue
+		}
+		keepDescendant := false
+		for _, prefix := range keptPrefixes {
+			if strings.HasPrefix(k, prefix) {
+				keepDescendant = true
+				break
+			}
+		}
+		if keepDescendant {
+			continue
+		}
+		delete(c.children, k)
+		delete(c.mounted, k)
+		delete(c.mountEffects, k)
+		delete(c.scopeTimings, k)
+		c.dropBindersLocked(k)
 	}
 }
 

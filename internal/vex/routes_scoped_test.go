@@ -81,3 +81,56 @@ routes {
 		t.Fatalf("expected NotFound fallback with Main layout, got:\n%s", got)
 	}
 }
+
+func TestCompileScopedLayoutKeepAlive(t *testing.T) {
+	dir := t.TempDir()
+	for _, sub := range []string{"core/layouts", "core/pages"} {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "core/layouts/Main.gox"), []byte(`mod layouts
+import "govex/router"
+export component Main() { return <div><router.Outlet /></div> }
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "core/pages/Pages.gox"), []byte(`mod pages
+export component Home() { return <h1>Home</h1> }
+export component Login() { return <h1>Login</h1> }
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mf, err := modfile.Parse(`map {
+    layouts -> "./core/layouts/"
+    pages   -> "./core/pages/"
+}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mf.RootDir = dir
+	opts := DefaultOptions()
+	opts.ModFile = mf
+	opts.GenModule = "__gox_internal__"
+
+	appSrc := `mod __app__
+from "layouts" use { Main }
+from "pages" use { Home, Login }
+
+routes {
+    "/login" -> Login
+    layout Main keepAlive(4) {
+        "/" -> Home
+    }
+}
+`
+	out, err := CompileSource(appSrc, opts)
+	if err != nil {
+		t.Fatalf("CompileSource failed: %v", err)
+	}
+	got := string(out)
+	want := `goxrouter.LayoutEntry{Key: "Main", KeepAlive: 4, Factory: func(ctx *goxrt.Context) goxrt.Component { return layouts.NewMain(ctx) }}`
+	if !strings.Contains(got, want) {
+		t.Fatalf("expected %q in compiled output, got:\n%s", want, got)
+	}
+}

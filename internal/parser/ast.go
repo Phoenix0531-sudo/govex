@@ -30,14 +30,18 @@ type AppConfig struct {
 	Start, End int
 }
 
+// DefaultKeepAliveMax is the default per-layout LRU page limit when `layout X keepAlive` omits an explicit count.
+const DefaultKeepAliveMax = 8
+
 // RouteBlock represents `routes { ... }` in `_app.gox` or `export routes Name { ... }` in `mod __route__`.
 type RouteBlock struct {
-	Exported bool
-	Name     string
-	Layouts  []string
-	Guards   []string
-	Entries  []RouteEntry
-	Line     int
+	Exported        bool
+	Name            string
+	Layouts         []string
+	LayoutKeepAlive map[string]int
+	Guards          []string
+	Entries         []RouteEntry
+	Line            int
 
 	Start, End int
 }
@@ -54,13 +58,14 @@ const (
 
 // RouteEntry represents a single route mapping, prefix group, redirect, or `_` fallback.
 type RouteEntry struct {
-	Kind     RouteEntryKind
-	Pattern  string
-	Target   string // Component name, sub-router name, or redirect URL
-	Layouts  []string
-	Guards   []string
-	Children []RouteEntry
-	Line     int
+	Kind            RouteEntryKind
+	Pattern         string
+	Target          string // Component name, sub-router name, or redirect URL
+	Layouts         []string
+	LayoutKeepAlive map[string]int
+	Guards          []string
+	Children        []RouteEntry
+	Line            int
 }
 
 // GoDecl represents a top-level reusable Go declaration (type, const, var, func)

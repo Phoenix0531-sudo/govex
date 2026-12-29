@@ -419,6 +419,52 @@ routes {
 	}
 }
 
+func TestParseLayoutKeepAlive(t *testing.T) {
+	src := `mod __app__
+
+routes {
+	"/login" -> Login
+	layout Main keepAlive {
+		"/" -> Dashboard
+	}
+	layout Empty keepAlive() {
+		"/e" -> EmptyPage
+	}
+	layout Admin keepAlive(4) {
+		"/admin" -> AdminPage
+	}
+}
+`
+	f, err := Parse(src)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	entries := f.Routes[0].Entries
+	if len(entries) != 4 {
+		t.Fatalf("expected 4 entries, got %d", len(entries))
+	}
+	if got := entries[1].LayoutKeepAlive["Main"]; got != DefaultKeepAliveMax {
+		t.Fatalf("Main keepAlive = %d, want %d", got, DefaultKeepAliveMax)
+	}
+	if got := entries[2].LayoutKeepAlive["Empty"]; got != DefaultKeepAliveMax {
+		t.Fatalf("Empty keepAlive() = %d, want %d", got, DefaultKeepAliveMax)
+	}
+	if got := entries[3].LayoutKeepAlive["Admin"]; got != 4 {
+		t.Fatalf("Admin keepAlive(4) = %d, want 4", got)
+	}
+
+	// Zero or negative/non-numeric capacity must fail to parse.
+	for _, bad := range []string{
+		`mod __app__` + "\nroutes {\n\tlayout Main keepAlive(0) {\n\t\t\"/\" -> Home\n\t}\n}\n",
+		`mod __app__` + "\nroutes {\n\tlayout Main keepAlive(-2) {\n\t\t\"/\" -> Home\n\t}\n}\n",
+		`mod __app__` + "\nroutes {\n\tlayout Main keepAlive(abc) {\n\t\t\"/\" -> Home\n\t}\n}\n",
+	} {
+		if _, err := Parse(bad); err == nil {
+			t.Fatalf("expected error for invalid keepAlive:\n%s", bad)
+		}
+	}
+}
+
 func TestParseFlowAndDerivedFlowDecls(t *testing.T) {
 	src := `mod ui
 

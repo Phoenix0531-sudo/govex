@@ -149,6 +149,15 @@
           "match": "\\b(layout|guard)\\b"
         },
         {
+          "match": "\\b(keepAlive)\\b(?:(\\()(\\s*\\d+\\s*)?(\\)))?",
+          "captures": {
+            "1": { "name": "entity.name.function.decorator.gox" },
+            "2": { "name": "punctuation.paren.open.go" },
+            "3": { "name": "constant.numeric.integer.go" },
+            "4": { "name": "punctuation.paren.close.go" }
+          }
+        },
+        {
           "name": "constant.language.go",
           "match": "\\b_\\b"
         },

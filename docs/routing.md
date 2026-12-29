@@ -337,6 +337,34 @@ Guards execute on both initial HTTP SSR requests (issuing an HTTP redirect to `r
 
 ---
 
+## 7b. Preserving Page State (`keepAlive`)
+
+By default, navigating away from a route unmounts its page component and clears its local `state`. Add `keepAlive` (or `keepAlive(max)` with an explicit positive LRU limit) to a `layout` in `routes { ... }` to keep visited pages alive while that layout stays mounted:
+
+```go
+routes {
+    "/login"  -> Login
+    "/signup" -> Signup
+
+    layout Main keepAlive {          // default: keeps up to 8 pages (LRU)
+        "/"             -> Dashboard
+        "/transactions" -> Transactions
+        "/assistant"    -> Assistant
+    }
+
+    layout AdminShell keepAlive(4) { // custom LRU limit: 4 pages
+        "/admin"       -> AdminHome
+        "/admin/users" -> AdminUsers
+    }
+}
+```
+
+- **Fresh data, preserved drafts:** Local `state` (such as an unsent chat draft or active filter) stays intact in session memory, while `derived` and `flow` declarations recompute automatically when you return to the page.
+- **Safe logout / layout exit:** Leaving the layout (for example redirecting to `/login` outside `Main`) unmounts `Main` and immediately purges all pages kept alive under it.
+- **Memory bounded:** Each `keepAlive` layout enforces an LRU cap per session (`8` by default, or the explicit positive integer passed to `keepAlive(n)`).
+
+---
+
 ## 8. Static Assets
 
 Set `static = "./public"` inside `app { ... }` to expose static assets such as `/favicon.svg`, images, or fonts:

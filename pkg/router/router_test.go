@@ -408,3 +408,91 @@ func TestNavigationWithSeparatorsInParams(t *testing.T) {
 		t.Fatalf("expected one mount per parameter set, got %d", mounts)
 	}
 }
+
+func TestLayoutKeepAlivePreservesLRUAndPurgesOnExit(t *testing.T) {
+	tree := NewTree()
+	mounts := map[string]int{}
+
+	mainLayout := LayoutEntry{
+		Key:       "Main",
+		KeepAlive: 2,
+		Factory: func(ctx *goxrt.Context) goxrt.Component {
+			mounts["Main"]++
+			return &testViewComp{fn: func(w io.Writer) error {
+				return NewOutlet(ctx).Render(w)
+			}}
+		},
+	}
+	addPage := func(pattern, name string, opts ...RouteOption) {
+		if err := tree.Add(pattern, func(ctx *goxrt.Context, _ *Nav, _ Params) (goxrt.Component, bool) {
+			mounts[name]++
+			n := mounts[name]
+			return &testViewComp{fn: func(w io.Writer) error {
+				_, err := fmt.Fprintf(w, "%s#%d", name, n)
+				return err
+			}}, true
+		}, opts...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addPage("/login", "Login")
+	addPage("/a", "A", WithLayouts(mainLayout))
+	addPage("/b", "B", WithLayouts(mainLayout))
+	addPage("/c", "C", WithLayouts(mainLayout))
+
+	h, err := MountTestRouter(tree, "/a", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.RenderedHTML() != "A#1" {
+		t.Fatalf("initial /a = %q, want A#1", h.RenderedHTML())
+	}
+
+	// Visit /b then return to /a: A must still be instance #1.
+	if err := h.Navigate("/b"); err != nil {
+		t.Fatal(err)
+	}
+	if h.RenderedHTML() != "B#1" {
+		t.Fatalf("/b = %q, want B#1", h.RenderedHTML())
+	}
+	if err := h.Navigate("/a"); err != nil {
+		t.Fatal(err)
+	}
+	if h.RenderedHTML() != "A#1" {
+		t.Fatalf("return to /a = %q, want preserved A#1", h.RenderedHTML())
+	}
+
+	// Visit /c: LRU cap is 2, so /b (least recently used) is evicted while /a and /c stay alive.
+	if err := h.Navigate("/c"); err != nil {
+		t.Fatal(err)
+	}
+	if h.RenderedHTML() != "C#1" {
+		t.Fatalf("/c = %q, want C#1", h.RenderedHTML())
+	}
+	if err := h.Navigate("/a"); err != nil {
+		t.Fatal(err)
+	}
+	if h.RenderedHTML() != "A#1" {
+		t.Fatalf("return to /a after /c = %q, want preserved A#1", h.RenderedHTML())
+	}
+	if err := h.Navigate("/b"); err != nil {
+		t.Fatal(err)
+	}
+	if h.RenderedHTML() != "B#2" {
+		t.Fatalf("return to evicted /b = %q, want remounted B#2", h.RenderedHTML())
+	}
+
+	// Leave Main layout to /login: Main and all kept pages must be purged immediately.
+	if err := h.Navigate("/login"); err != nil {
+		t.Fatal(err)
+	}
+	if h.RenderedHTML() != "Login#1" {
+		t.Fatalf("/login = %q, want Login#1", h.RenderedHTML())
+	}
+	if err := h.Navigate("/a"); err != nil {
+		t.Fatal(err)
+	}
+	if h.RenderedHTML() != "A#2" || mounts["Main"] != 2 {
+		t.Fatalf("after exiting Main, /a=%q Main mounts=%d, want A#2 and 2", h.RenderedHTML(), mounts["Main"])
+	}
+}

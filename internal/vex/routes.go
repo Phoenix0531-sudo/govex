@@ -302,7 +302,7 @@ func (c *compiler) emitRouteBlock(rb *parser.RouteBlock) error {
 	fmt.Fprintf(&c.buf, "func %s() *%s.Tree {\n", fnName, c.routerPkg())
 	fmt.Fprintf(&c.buf, "\ttree := %s.NewTree()\n", c.routerPkg())
 
-	c.emitRouteEntries("", rb.Layouts, rb.Guards, rb.Entries, validationTree, &errs)
+	c.emitRouteEntries("", rb.Layouts, rb.LayoutKeepAlive, rb.Guards, rb.Entries, validationTree, &errs)
 
 	c.buf.WriteString("\treturn tree\n")
 	c.buf.WriteString("}\n")
@@ -317,14 +317,15 @@ func dummyPageFactory(_ *goxrt.Context, _ *goxrouter.Nav, _ goxrouter.Params) (g
 	return nil, true
 }
 
-func (c *compiler) emitRouteEntries(prefix string, layouts []string, guards []string, entries []parser.RouteEntry, valTree *goxrouter.Tree, errs *diag.List) {
+func (c *compiler) emitRouteEntries(prefix string, layouts []string, keepAlive map[string]int, guards []string, entries []parser.RouteEntry, valTree *goxrouter.Tree, errs *diag.List) {
 	for _, entry := range entries {
 		switch entry.Kind {
 		case parser.RouteGroup:
 			joined := joinRoutePattern(prefix, entry.Pattern)
 			combinedLayouts := append(append([]string{}, layouts...), entry.Layouts...)
+			combinedKA := mergeRouteKeepAlive(keepAlive, entry.LayoutKeepAlive)
 			combinedGuards := append(append([]string{}, guards...), entry.Guards...)
-			c.emitRouteEntries(joined, combinedLayouts, combinedGuards, entry.Children, valTree, errs)
+			c.emitRouteEntries(joined, combinedLayouts, combinedKA, combinedGuards, entry.Children, valTree, errs)
 
 		case parser.RouteRedirect:
 			fullPattern := joinRoutePattern(prefix, entry.Pattern)
@@ -345,7 +346,7 @@ func (c *compiler) emitRouteEntries(prefix string, layouts []string, guards []st
 			if !ok {
 				continue
 			}
-			layoutExprs := c.buildLayoutEntries(layouts, entry.Line, errs)
+			layoutExprs := c.buildLayoutEntries(layouts, keepAlive, entry.Line, errs)
 			if len(layoutExprs) > 0 {
 				fmt.Fprintf(&c.buf, "\ttree.NotFound(%s, %s)\n", factoryExpr, strings.Join(layoutExprs, ", "))
 			} else {
@@ -358,7 +359,7 @@ func (c *compiler) emitRouteEntries(prefix string, layouts []string, guards []st
 				*errs = append(*errs, *diagErr)
 				continue
 			} else if ok {
-				optArgs := c.buildRouteOptionArgs(layouts, guards, entry.Line, errs)
+				optArgs := c.buildRouteOptionArgs(layouts, keepAlive, guards, entry.Line, errs)
 				if len(optArgs) > 0 {
 					fmt.Fprintf(&c.buf, "\tif err := tree.Mount(%q, %s(), %s); err != nil { panic(err) }\n", fullPattern, subExpr, strings.Join(optArgs, ", "))
 				} else {
@@ -382,7 +383,7 @@ func (c *compiler) emitRouteEntries(prefix string, layouts []string, guards []st
 			if !ok {
 				continue
 			}
-			optArgs := c.buildRouteOptionArgs(layouts, guards, entry.Line, errs)
+			optArgs := c.buildRouteOptionArgs(layouts, keepAlive, guards, entry.Line, errs)
 			if len(optArgs) > 0 {
 				fmt.Fprintf(&c.buf, "\tif err := tree.Add(%q, %s, %s); err != nil { panic(err) }\n", fullPattern, factoryExpr, strings.Join(optArgs, ", "))
 			} else {
@@ -390,6 +391,20 @@ func (c *compiler) emitRouteEntries(prefix string, layouts []string, guards []st
 			}
 		}
 	}
+}
+
+func mergeRouteKeepAlive(base, extra map[string]int) map[string]int {
+	if len(base) == 0 && len(extra) == 0 {
+		return nil
+	}
+	out := make(map[string]int, len(base)+len(extra))
+	for k, v := range base {
+		out[k] = v
+	}
+	for k, v := range extra {
+		out[k] = v
+	}
+	return out
 }
 
 func (c *compiler) resolveRouteTarget(target string, line int) (string, bool, *diag.Diagnostic) {
@@ -543,7 +558,7 @@ func (c *compiler) buildPageFactoryExpr(pattern, target string, line int, errs *
 	return b.String(), true
 }
 
-func (c *compiler) buildLayoutEntries(layouts []string, line int, errs *diag.List) []string {
+func (c *compiler) buildLayoutEntries(layouts []string, keepAlive map[string]int, line int, errs *diag.List) []string {
 	var out []string
 	for _, name := range layouts {
 		ctor, params, ok := c.resolveComponentTarget(name, line, errs)
@@ -570,16 +585,22 @@ func (c *compiler) buildLayoutEntries(layouts []string, line int, errs *diag.Lis
 				return out
 			}
 		}
-		entry := fmt.Sprintf("%s.LayoutEntry{Key: %q, Factory: func(ctx *goxrt.Context) goxrt.Component { return %s(%s) }}",
-			c.routerPkg(), name, ctor, strings.Join(callArgs, ", "))
+		var entry string
+		if ka := keepAlive[name]; ka > 0 {
+			entry = fmt.Sprintf("%s.LayoutEntry{Key: %q, KeepAlive: %d, Factory: func(ctx *goxrt.Context) goxrt.Component { return %s(%s) }}",
+				c.routerPkg(), name, ka, ctor, strings.Join(callArgs, ", "))
+		} else {
+			entry = fmt.Sprintf("%s.LayoutEntry{Key: %q, Factory: func(ctx *goxrt.Context) goxrt.Component { return %s(%s) }}",
+				c.routerPkg(), name, ctor, strings.Join(callArgs, ", "))
+		}
 		out = append(out, entry)
 	}
 	return out
 }
 
-func (c *compiler) buildRouteOptionArgs(layouts, guards []string, line int, errs *diag.List) []string {
+func (c *compiler) buildRouteOptionArgs(layouts []string, keepAlive map[string]int, guards []string, line int, errs *diag.List) []string {
 	var opts []string
-	if layoutEntries := c.buildLayoutEntries(layouts, line, errs); len(layoutEntries) > 0 {
+	if layoutEntries := c.buildLayoutEntries(layouts, keepAlive, line, errs); len(layoutEntries) > 0 {
 		opts = append(opts, c.routerPkg()+".WithLayouts("+strings.Join(layoutEntries, ", ")+")")
 	}
 	if len(guards) > 0 {
