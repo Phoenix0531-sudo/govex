@@ -247,6 +247,10 @@ func startGoplsClient(goplsDir, workDir string) (*goplsClient, error) {
 		return nil, errors.New("gopls binary not found")
 	}
 
+	// Clear stale shadow files from previous LSP sessions so old invalid syntax
+	// in unopened sibling files cannot poison gopls package type-checking.
+	_ = os.RemoveAll(filepath.Join(workDir, "lsp_shadow_v2"))
+
 	cmd := exec.Command(bin, "serve")
 	cmd.Dir = goplsDir
 	stdin, err := cmd.StdinPipe()

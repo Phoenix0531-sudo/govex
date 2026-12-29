@@ -2,6 +2,8 @@ package lsp
 
 import (
 	"bytes"
+	goparser "go/parser"
+	"go/token"
 	"io"
 	"os"
 	"os/exec"
@@ -409,5 +411,66 @@ func TestExtractGoExprStatementsKeepsJavaScriptLookalikeInString(t *testing.T) {
 	got := extractGoExprStatements(`<p>{fmt.Sprintf("@js(print())")}</p>`)
 	if want := `_ = fmt.Sprintf("@js(print())")`; !strings.Contains(got, want) {
 		t.Fatalf("shadow expression = %q, want it to contain %q", got, want)
+	}
+}
+
+func TestBuildShadowGoValidSyntaxOnDashboardPatterns(t *testing.T) {
+	src := `mod pages
+
+export component Dashboard() {
+	state modalOpen = false
+	derived _ = 42
+	derived months, _ = getMonths()
+	return (
+		<div>
+			<Select onChange={(v) => setMonth(v)} />
+			<button type="button" onClick={() => modalOpen = true}>Open</button>
+			@go(for _, m := range months {
+				<div key={m} style={Style{
+					Display: "flex",
+					Gap:     "8px",
+				}}>
+					<button
+						type="button"
+						onClick={() => {
+							modalOpen = true
+						}}
+					>
+						Open
+					</button>
+				</div>
+				@go(if m == "Jan" {
+					<div class="row">
+						@go(if modalOpen {
+							<span>{m}</span>
+						})
+					</div>
+				} else {
+					<div>{m}</div>
+				})
+			})
+			@go(if len(months) == 0 {
+				<p>Empty</p>
+			} else {
+				<div class="stack">
+					@go(for _, g := range months {
+						<div>
+							@go(if g == "Feb" {
+								<span>{g}</span>
+							} else {
+								<span>{g}</span>
+							})
+						</div>
+					})
+				</div>
+			})
+		</div>
+	)
+}
+`
+	doc := buildShadowGo(src)
+	fset := token.NewFileSet()
+	if _, err := goparser.ParseFile(fset, "shadow.go", doc.Code, goparser.AllErrors); err != nil {
+		t.Fatalf("shadow Go failed to parse:\n%v\n--- code ---\n%s", err, doc.Code)
 	}
 }

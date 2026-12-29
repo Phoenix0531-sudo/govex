@@ -36,25 +36,45 @@ func (d shadowDoc) shadowColumn(line, char int) int {
 }
 
 var (
-	reModDecl            = regexp.MustCompile(`^(\s*)mod(\s+)([a-zA-Z_][a-zA-Z0-9_]*)`)
-	reComponent          = regexp.MustCompile(`^(\s*)(?:export\s+)?component(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*\((.*)$`)
-	reServerFunc         = regexp.MustCompile(`^(\s*)server\s+(func\s.*)$`)
-	reAppBlockStart      = regexp.MustCompile(`^\s*app\s*\{`)
-	reRoutesStart        = regexp.MustCompile(`^\s*(?:export\s+)?routes(?:\s+([a-zA-Z_][a-zA-Z0-9_]*))?\s*\{`)
-	reGuardStmt          = regexp.MustCompile(`^(\s*)guard(\s+)(.*)$`)
-	reStateTyped         = regexp.MustCompile(`^(\s*)state(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s+([^=]+)=\s*(.*)$`)
-	reStateInferred      = regexp.MustCompile(`^(\s*)state(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.*)$`)
-	reDerivedTyped       = regexp.MustCompile(`^(\s*)derived(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s+([^=]+)=\s*(.*)$`)
-	reDerivedInferred    = regexp.MustCompile(`^(\s*)derived(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.*)$`)
-	reDerivedFlow        = regexp.MustCompile(`^(\s*)derived\s+flow(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.*)$`)
-	reFlowDecl           = regexp.MustCompile(`^(\s*)flow(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.*)$`)
-	reFromImport         = regexp.MustCompile(`^\s*from\s+"`)
-	reSingleGoImport     = regexp.MustCompile(`^(\s*import\s+(?:(?:[a-zA-Z_][a-zA-Z0-9_]*|\.|_)\s+)?)"([^"]+)"`)
+	reModDecl   = regexp.MustCompile(`^(\s*)mod(\s+)([a-zA-Z_][a-zA-Z0-9_]*)`)
+	reComponent = regexp.MustCompile(
+		`^(\s*)(?:export\s+)?component(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*\((.*)$`,
+	)
+	reServerFunc    = regexp.MustCompile(`^(\s*)server\s+(func\s.*)$`)
+	reAppBlockStart = regexp.MustCompile(`^\s*app\s*\{`)
+	reRoutesStart   = regexp.MustCompile(
+		`^\s*(?:export\s+)?routes(?:\s+([a-zA-Z_][a-zA-Z0-9_]*))?\s*\{`,
+	)
+	reGuardStmt  = regexp.MustCompile(`^(\s*)guard(\s+)(.*)$`)
+	reStateTyped = regexp.MustCompile(
+		`^(\s*)state(\s+)([a-zA-Z_][a-zA-Z0-9_]*(?:\s*,\s*[a-zA-Z_][a-zA-Z0-9_]*)*)\s+([^=,]+)=\s*(.*)$`,
+	)
+	reStateInferred = regexp.MustCompile(
+		`^(\s*)state(\s+)([a-zA-Z_][a-zA-Z0-9_]*(?:\s*,\s*[a-zA-Z_][a-zA-Z0-9_]*)*)\s*=\s*(.*)$`,
+	)
+	reDerivedTyped = regexp.MustCompile(
+		`^(\s*)derived(\s+)([a-zA-Z_][a-zA-Z0-9_]*(?:\s*,\s*[a-zA-Z_][a-zA-Z0-9_]*)*)\s+([^=,]+)=\s*(.*)$`,
+	)
+	reDerivedInferred = regexp.MustCompile(
+		`^(\s*)derived(\s+)([a-zA-Z_][a-zA-Z0-9_]*(?:\s*,\s*[a-zA-Z_][a-zA-Z0-9_]*)*)\s*=\s*(.*)$`,
+	)
+	reDerivedFlow = regexp.MustCompile(
+		`^(\s*)derived\s+flow(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.*)$`,
+	)
+	reFlowDecl       = regexp.MustCompile(`^(\s*)flow(\s+)([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.*)$`)
+	reFromImport     = regexp.MustCompile(`^\s*from\s+"`)
+	reSingleGoImport = regexp.MustCompile(
+		`^(\s*import\s+(?:(?:[a-zA-Z_][a-zA-Z0-9_]*|\.|_)\s+)?)"([^"]+)"`,
+	)
 	reGoImportBlockStart = regexp.MustCompile(`^\s*import\s*\(`)
-	reGoImportBlockLine  = regexp.MustCompile(`^(\s*(?:(?:[a-zA-Z_][a-zA-Z0-9_]*|\.|_)\s+)?)"([^"]+)"`)
-	reGoxStyleImp        = regexp.MustCompile(`"((?:govex|gox)/(?:pkg/)?(styles|runtime|server|router|flow))"`)
-	reJSTyped            = regexp.MustCompile(`@js\[([^\]]+)\]\(`)
-	reJSUntyped          = regexp.MustCompile(`@js\(`)
+	reGoImportBlockLine  = regexp.MustCompile(
+		`^(\s*(?:(?:[a-zA-Z_][a-zA-Z0-9_]*|\.|_)\s+)?)"([^"]+)"`,
+	)
+	reGoxStyleImp = regexp.MustCompile(
+		`"((?:govex|gox)/(?:pkg/)?(styles|runtime|server|router|flow))"`,
+	)
+	reJSTyped   = regexp.MustCompile(`@js\[([^\]]+)\]\(`)
+	reJSUntyped = regexp.MustCompile(`@js\(`)
 )
 
 // buildShadowGo transforms a .gox file into a line-for-line Go file for `gopls`.
@@ -92,15 +112,20 @@ func buildShadowGoWithMod(goxText string, mf *modfile.ModFile) shadowDoc {
 	inJSBlock := false
 	jsParenDepth := 0
 
+	type goBlockFrame struct {
+		parenDepth     int
+		jsxTagKind     int
+		jsxElemDepth   int
+		jsxBraceDepth  int
+		jsxTagName     string
+		exprBraceDepth int
+		exprInRaw      bool
+	}
 	inHTMLReturn := false
 	htmlParenDepth := 0
 	htmlExprBraceDepth := 0
 	htmlExprInRaw := false
-	inGoBlock := false
-	goBlockParenDepth := 0
-	goJSXTagKind := 0
-	goJSXElemDepth := 0
-	goJSXBraceDepth := 0
+	var goBlockStack []goBlockFrame
 	importDepth := 0
 	inGoImportBlock := false
 	inComponent := false
@@ -190,23 +215,89 @@ func buildShadowGoWithMod(goxText string, mf *modfile.ModFile) shadowDoc {
 		if inHTMLReturn {
 			trimmed := strings.TrimSpace(line)
 
+			// Handle `@go(...)` (including nested `@go(...)` inside an outer `@go(...)`)
+			if idx := strings.Index(line, "@go("); idx != -1 {
+				if len(goBlockStack) > 0 {
+					top := &goBlockStack[len(goBlockStack)-1]
+					top.parenDepth += countParenDelta(line[:idx])
+					updateGoJSXStateNamed(line[:idx], &top.jsxTagKind, &top.jsxElemDepth, &top.jsxBraceDepth, &top.jsxTagName)
+				}
+				sanitized, innerDepth := sanitizeAtGoLine(line, idx)
+				out[i] = sanitized
+				if innerDepth > 0 {
+					goBlockStack = append(goBlockStack, goBlockFrame{parenDepth: innerDepth})
+				}
+				continue
+			}
+
 			// Check if we're inside `@go(...)` within HTML
-			if inGoBlock {
-				prevDepth := goBlockParenDepth
-				goBlockParenDepth += countParenDelta(line)
-				if goBlockParenDepth <= 0 {
-					inGoBlock = false
-					goJSXTagKind = 0
-					goJSXElemDepth = 0
-					goJSXBraceDepth = 0
-					out[i] = stripClosingGoBlockParen(line, prevDepth)
+			if len(goBlockStack) > 0 {
+				top := &goBlockStack[len(goBlockStack)-1]
+				if top.exprBraceDepth > 0 {
+					wasInRaw := top.exprInRaw
+					prevExprDepth := top.exprBraceDepth
+					delta := countBraceDeltaRaw(line, &top.exprInRaw)
+					top.parenDepth += countParenDelta(line)
+					updateGoJSXStateNamed(line, &top.jsxTagKind, &top.jsxElemDepth, &top.jsxBraceDepth, &top.jsxTagName)
+					if wasInRaw {
+						top.exprBraceDepth += delta
+						if top.exprBraceDepth <= 0 {
+							top.exprBraceDepth = 0
+						}
+						out[i] = ""
+						continue
+					}
+					top.exprBraceDepth += delta
+					if top.exprBraceDepth <= 0 {
+						top.exprBraceDepth = 0
+						out[i] = stripClosingJSXExprLine(line, prevExprDepth)
+					} else {
+						out[i] = line
+					}
+					continue
+				}
+				prevDepth := top.parenDepth
+				top.parenDepth += countParenDelta(line)
+				if top.parenDepth <= 0 {
+					stripped, rem := stripClosingGoBlockParenWithRemainder(line, prevDepth)
+					goBlockStack = goBlockStack[:len(goBlockStack)-1]
+					for rem != "" && len(goBlockStack) > 0 {
+						outer := &goBlockStack[len(goBlockStack)-1]
+						outerPrev := outer.parenDepth
+						d := countParenDelta(rem)
+						outer.parenDepth += d
+						if outer.parenDepth <= 0 {
+							var nextRem string
+							strippedAfter, nextRem := stripClosingGoBlockParenWithRemainder(rem, outerPrev)
+							stripped = strings.TrimRight(stripped, " \t") + " " + strings.TrimLeft(strippedAfter, " \t")
+							goBlockStack = goBlockStack[:len(goBlockStack)-1]
+							rem = nextRem
+						} else {
+							updateGoJSXStateNamed(rem, &outer.jsxTagKind, &outer.jsxElemDepth, &outer.jsxBraceDepth, &outer.jsxTagName)
+							break
+						}
+					}
+					out[i] = stripped
 					continue
 				}
 				// Strip any inline JSX tags (including multiline attributes/children)
 				// inside @go(...) while keeping Go statements & {expr}.
-				inJSX := goJSXTagKind != 0 || goJSXElemDepth > 0 || strings.HasPrefix(trimmed, "<")
-				updateGoJSXState(line, &goJSXTagKind, &goJSXElemDepth, &goJSXBraceDepth)
+				inJSX := top.jsxTagKind != 0 || top.jsxElemDepth > 0 || strings.HasPrefix(trimmed, "<")
+				updateGoJSXStateNamed(line, &top.jsxTagKind, &top.jsxElemDepth, &top.jsxBraceDepth, &top.jsxTagName)
 				if inJSX {
+					rawState := false
+					if delta := countBraceDeltaRaw(line, &rawState); delta > 0 {
+						top.exprBraceDepth = delta
+						top.exprInRaw = rawState
+						if top.exprInRaw {
+							out[i] = extractGoExprStatements(line)
+							continue
+						}
+						if arrowLine, ok := rewriteMultilineArrowStart(line); ok {
+							out[i] = arrowLine
+							continue
+						}
+					}
 					out[i] = extractGoExprStatements(line)
 				} else {
 					out[i] = line
@@ -214,16 +305,9 @@ func buildShadowGoWithMod(goxText string, mf *modfile.ModFile) shadowDoc {
 				continue
 			}
 
-			if idx := strings.Index(line, "@go("); idx != -1 {
-				out[i], goBlockParenDepth = sanitizeAtGoLine(line, idx)
-				if goBlockParenDepth > 0 {
-					inGoBlock = true
-				}
-				continue
-			}
-
 			if htmlExprBraceDepth > 0 {
 				wasInRaw := htmlExprInRaw
+				prevExprDepth := htmlExprBraceDepth
 				delta := countBraceDeltaRaw(line, &htmlExprInRaw)
 				if wasInRaw {
 					htmlExprBraceDepth += delta
@@ -236,7 +320,7 @@ func buildShadowGoWithMod(goxText string, mf *modfile.ModFile) shadowDoc {
 				htmlExprBraceDepth += delta
 				if htmlExprBraceDepth <= 0 {
 					htmlExprBraceDepth = 0
-					out[i] = stripLastOuterJSXBrace(line)
+					out[i] = stripClosingJSXExprLine(line, prevExprDepth)
 				} else {
 					out[i] = line
 				}
@@ -391,9 +475,13 @@ func buildShadowGoWithMod(goxText string, mf *modfile.ModFile) shadowDoc {
 			continue
 		}
 
-		// 8. `state name = expr` -> `name := expr`
+		// 8. `state name = expr` -> `name := expr` (or `_ = expr` when all blank)
 		if m := reStateInferred.FindStringSubmatch(line); m != nil {
-			prefixBeforeInit := m[1] + m[3] + " := "
+			assignOp := " := "
+			if allBlankShadowIdents(m[3]) {
+				assignOp = " = "
+			}
+			prefixBeforeInit := m[1] + m[3] + assignOp
 			origBeforeInit := line[:len(line)-len(m[4])]
 			deltas[i] = len(prefixBeforeInit) - len(origBeforeInit)
 			out[i] = prefixBeforeInit + m[4]
@@ -427,7 +515,11 @@ func buildShadowGoWithMod(goxText string, mf *modfile.ModFile) shadowDoc {
 			continue
 		}
 		if m := reDerivedInferred.FindStringSubmatch(line); m != nil {
-			prefixBeforeInit := m[1] + m[3] + " := "
+			assignOp := " := "
+			if allBlankShadowIdents(m[3]) {
+				assignOp = " = "
+			}
+			prefixBeforeInit := m[1] + m[3] + assignOp
 			origBeforeInit := line[:len(line)-len(m[4])]
 			deltas[i] = len(prefixBeforeInit) - len(origBeforeInit)
 			out[i] = prefixBeforeInit + m[4]
@@ -484,7 +576,12 @@ func buildShadowGoWithMod(goxText string, mf *modfile.ModFile) shadowDoc {
 // import on the package line so gopls positions still refer to the same lines.
 func shadowContextType(header []string, modLine int) string {
 	const runtimePath = "github.com/govex-go/govex/pkg/runtime"
-	file, _ := parser.ParseFile(token.NewFileSet(), "", strings.Join(header, "\n"), parser.ImportsOnly)
+	file, _ := parser.ParseFile(
+		token.NewFileSet(),
+		"",
+		strings.Join(header, "\n"),
+		parser.ImportsOnly,
+	)
 	alias := "goxrt"
 	if file != nil {
 		names := make(map[string]bool)
@@ -530,7 +627,8 @@ func shadowParams(src string) (params string, hasCtx bool) {
 			}
 			atName = tok == token.COMMA
 		}
-		if depth == 0 && start >= 0 && (tok == token.COMMA || tok == token.RPAREN || tok == token.EOF) {
+		if depth == 0 && start >= 0 &&
+			(tok == token.COMMA || tok == token.RPAREN || tok == token.EOF) {
 			end := file.Offset(pos)
 			out.WriteString(src[last:start])
 			// A multiline default needs a comma before the first newline
@@ -813,7 +911,11 @@ func extractGoExprStatements(line string) string {
 		if indexCodeDirective(rawExpr, "@js(", "@js[") != -1 {
 			continue
 		}
+		isArrow := false
+		var arrowParams string
 		if arrowIdx := strings.Index(rawExpr, "=>"); arrowIdx != -1 {
+			isArrow = true
+			arrowParams = formatShadowArrowParams(rawExpr[:arrowIdx])
 			rawExpr = rawExpr[arrowIdx+2:]
 			start += arrowIdx + 2
 		}
@@ -824,6 +926,39 @@ func extractGoExprStatements(line string) string {
 		}
 
 		exprStart := start + (len(rawExpr) - len(trimmedLeft))
+		if isArrow {
+			if arrowParams == "" {
+				prefix := "_ = "
+				if _, parseErr := parser.ParseExpr(expr); parseErr != nil {
+					prefix = ""
+					if b.Len() > 0 {
+						prefix = "; "
+					}
+				} else if b.Len() > 0 {
+					prefix = "; _ = "
+				}
+				targetStart := exprStart - len(prefix)
+				if targetStart > b.Len() {
+					b.WriteString(strings.Repeat(" ", targetStart-b.Len()))
+				}
+				b.WriteString(prefix)
+				b.WriteString(expr)
+			} else {
+				prefix := "_ = func(" + arrowParams + ") { "
+				if b.Len() > 0 {
+					prefix = "; " + prefix
+				}
+				targetStart := exprStart - len(prefix)
+				if targetStart > b.Len() {
+					b.WriteString(strings.Repeat(" ", targetStart-b.Len()))
+				}
+				b.WriteString(prefix)
+				b.WriteString(expr)
+				b.WriteString(" }")
+			}
+			continue
+		}
+
 		prefix := "_ = "
 		if b.Len() > 0 {
 			prefix = "; _ = "
@@ -858,6 +993,51 @@ func stripLastOuterJSXBrace(line string) string {
 	return line[:last] + line[last+1:]
 }
 
+// stripClosingJSXExprLine removes the `}` that closes an outer multiline `{...}`
+// JSX expression and discards trailing JSX tag markup on the same line (like `>`
+// in `}}>`), extracting any subsequent `{expr}` on that line.
+func stripClosingJSXExprLine(line string, prevDepth int) string {
+	depth := prevDepth
+	inStr := byte(0)
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		if inStr != 0 {
+			if ch == '\\' && inStr != '`' {
+				i++
+				continue
+			}
+			if ch == inStr {
+				inStr = 0
+			}
+			continue
+		}
+		if ch == '/' && i+1 < len(line) && line[i+1] == '/' {
+			break
+		}
+		if ch == '"' || ch == '\'' || ch == '`' {
+			inStr = ch
+			continue
+		}
+		if ch == '{' {
+			depth++
+		} else if ch == '}' {
+			depth--
+			if depth <= 0 {
+				before := line[:i]
+				tail := extractGoExprStatements(line[i+1:])
+				if strings.TrimSpace(tail) != "" {
+					if strings.TrimSpace(before) != "" {
+						return before + "; " + strings.TrimSpace(tail)
+					}
+					return tail
+				}
+				return before
+			}
+		}
+	}
+	return stripLastOuterJSXBrace(line)
+}
+
 // sanitizeAtGoLine strips `@go(` (and its closing `)` when single-line) into
 // spaces of identical length so Go statements and expressions keep their exact
 // columns and brace balance for `gopls`.
@@ -870,7 +1050,13 @@ func sanitizeAtGoLine(line string, idx int) (string, int) {
 	if delta > 0 {
 		body := line[idx+4:]
 		if strings.HasPrefix(strings.TrimSpace(body), "<") {
-			return strings.Repeat(" ", idx+4) + strings.TrimLeft(extractGoExprStatements(body), " "), delta
+			return strings.Repeat(
+				" ",
+				idx+4,
+			) + strings.TrimLeft(
+				extractGoExprStatements(body),
+				" ",
+			), delta
 		}
 		return prefix + "    " + body, delta
 	}
@@ -885,6 +1071,11 @@ func sanitizeAtGoLine(line string, idx int) (string, int) {
 // stripClosingGoBlockParen removes the `)` that closes a multi-line `@go(...)`
 // block while preserving any preceding Go tokens (such as `}` in `})`).
 func stripClosingGoBlockParen(line string, prevDepth int) string {
+	out, _ := stripClosingGoBlockParenWithRemainder(line, prevDepth)
+	return out
+}
+
+func stripClosingGoBlockParenWithRemainder(line string, prevDepth int) (string, string) {
 	depth := prevDepth
 	closeIdx := -1
 	for i := 0; i < len(line); i++ {
@@ -907,23 +1098,64 @@ func stripClosingGoBlockParen(line string, prevDepth int) string {
 		}
 	}
 	if closeIdx == -1 {
-		return "// end @go"
+		return "// end @go", ""
 	}
 	before := line[:closeIdx]
+	after := line[closeIdx+1:]
 	trimmedBefore := strings.TrimSpace(before)
 	if trimmedBefore == "" {
-		return "// end @go"
+		if strings.TrimSpace(after) == "" {
+			return "// end @go", ""
+		}
+		return strings.Repeat(" ", closeIdx+1) + after, after
 	}
 	if strings.HasPrefix(trimmedBefore, "<") {
-		return extractGoExprStatements(before)
+		return extractGoExprStatements(before), after
 	}
-	return before + " " + line[closeIdx+1:]
+	return before + " " + after, after
+}
+
+func allBlankShadowIdents(lhs string) bool {
+	for _, part := range strings.Split(lhs, ",") {
+		if strings.TrimSpace(part) != "_" {
+			return false
+		}
+	}
+	return true
+}
+
+func formatShadowArrowParams(lhs string) string {
+	s := strings.TrimSpace(lhs)
+	if strings.HasPrefix(s, "(") && strings.HasSuffix(s, ")") {
+		s = strings.TrimSpace(s[1 : len(s)-1])
+	}
+	if s == "" {
+		return ""
+	}
+	// Single untyped parameter like `(v) => ...` defaults to `v string`.
+	if !strings.ContainsAny(s, " \t,") {
+		return s + " string"
+	}
+	return s
+}
+
+func isVoidHTMLShadowTag(tag string) bool {
+	switch strings.ToLower(tag) {
+	case "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr":
+		return true
+	}
+	return false
 }
 
 // updateGoJSXState updates multiline JSX tag and element nesting state across
 // lines inside `@go(...)` so multiline JSX attributes and children are
 // sanitized rather than emitted as raw Go.
-func updateGoJSXState(line string, tagKind, elemDepth, braceDepth *int) {
+// func updateGoJSXState(line string, tagKind, elemDepth, braceDepth *int) {
+// 	var tagName string
+// 	updateGoJSXStateNamed(line, tagKind, elemDepth, braceDepth, &tagName)
+// }
+
+func updateGoJSXStateNamed(line string, tagKind, elemDepth, braceDepth *int, tagName *string) {
 	for i := 0; i < len(line); i++ {
 		ch := line[i]
 		if ch == '"' || ch == '\'' || ch == '`' {
@@ -935,9 +1167,18 @@ func updateGoJSXState(line string, tagKind, elemDepth, braceDepth *int) {
 				next := line[i+1]
 				if next == '/' {
 					*tagKind = 2
+					*tagName = ""
 					i++
-				} else if next == '>' || (next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z') {
+				} else if next == '>' {
 					*tagKind = 1
+					*tagName = ""
+				} else if (next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z') {
+					*tagKind = 1
+					end := i + 2
+					for end < len(line) && ((line[end] >= 'a' && line[end] <= 'z') || (line[end] >= 'A' && line[end] <= 'Z') || (line[end] >= '0' && line[end] <= '9') || line[end] == '-' || line[end] == '.') {
+						end++
+					}
+					*tagName = line[i+1 : end]
 				}
 			}
 			continue
@@ -954,7 +1195,7 @@ func updateGoJSXState(line string, tagKind, elemDepth, braceDepth *int) {
 		}
 		if *braceDepth == 0 && ch == '>' {
 			if *tagKind == 1 {
-				if i == 0 || line[i-1] != '/' {
+				if (i == 0 || line[i-1] != '/') && !isVoidHTMLShadowTag(*tagName) {
 					*elemDepth++
 				}
 			} else if *tagKind == 2 {
@@ -963,6 +1204,7 @@ func updateGoJSXState(line string, tagKind, elemDepth, braceDepth *int) {
 				}
 			}
 			*tagKind = 0
+			*tagName = ""
 		}
 	}
 }
