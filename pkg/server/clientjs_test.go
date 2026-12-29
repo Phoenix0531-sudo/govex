@@ -218,6 +218,17 @@ func TestClientJSKeepsOneDevToolsPanel(t *testing.T) {
 	if n := strings.Count(js, "if (msg.devtools) updateDevTools(msg.devtools);"); n != 2 {
 		t.Errorf("client.js updates the panel in %d places, want 2", n)
 	}
+	for _, want := range []string{
+		`cursor: grab;`,
+		`handle.addEventListener("pointerdown"`,
+		`gox:devtools:pos`,
+		`bindDrag(open);`,
+		`bindDrag(header);`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("expected %q in client.js for draggable DevTools", want)
+		}
+	}
 }
 
 // govex dev copies a changed static file without a build, so the page has to load it again by itself.
