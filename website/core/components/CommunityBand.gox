@@ -9,7 +9,7 @@ var homeContributors = []contributor{
 	{"zetad2", "215037323"},
 	{"Daronely", "251741184"},
 	{"iDevo-ll", "189471927"},
-	{"loanhakim", "250822293"},
+	// {"loanhakim", "250822293"},
 	{"ktwu1997", "136313490"},
 	{"flaviomartil", "60192455"},
 	{"friedman-max", "54125338"},
